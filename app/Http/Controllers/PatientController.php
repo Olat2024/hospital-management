@@ -38,12 +38,13 @@ class PatientController extends Controller
 
         $search = trim((string) $request->query('search', ''));
         if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $q->where('mrn', 'like', "%{$search}%")
-                    ->orWhere('first_name', 'like', "%{$search}%")
-                    ->orWhere('last_name', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
+            $like = '%'.mb_strtolower($search, 'UTF-8').'%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw('LOWER(mrn) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(first_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(last_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(phone) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$like]);
             });
         }
 
@@ -82,12 +83,12 @@ class PatientController extends Controller
             ->where('hospital_id', $hospitalId)
             ->when(in_array($gender, ['Male', 'Female', 'Other'], true), fn ($q) => $q->where('gender', $gender))
             ->when($term !== '', function ($q) use ($term) {
-                $like = '%'.$term.'%';
+                $like = '%'.mb_strtolower($term, 'UTF-8').'%';
                 $q->where(fn ($sub) => $sub
-                    ->where('mrn', 'like', $like)
-                    ->orWhere('first_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('phone', 'like', $like));
+                    ->whereRaw('LOWER(mrn) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(first_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(last_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(phone) LIKE ?', [$like]));
             })
             ->orderBy('last_name')
             ->orderBy('first_name')
