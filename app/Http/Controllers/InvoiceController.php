@@ -6,6 +6,7 @@ use App\Models\Hospital;
 use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\Payment;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -14,6 +15,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceController extends Controller
 {
@@ -34,13 +36,13 @@ class InvoiceController extends Controller
             ->with('patient')
             ->when($filters['status'] !== '', fn ($q) => $q->where('status', $filters['status']))
             ->when($filters['search'] !== '', function ($q) use ($filters) {
-                $like = '%'.$filters['search'].'%';
-                $q->where(function ($q) use ($like) {
-                    $q->where('invoice_number', 'like', $like)
+                $pattern = QuerySearch::pattern($filters['search']);
+                $q->where(function ($q) use ($pattern) {
+                    $q->whereRaw('LOWER(invoice_number) LIKE ?', [$pattern])
                         ->orWhereHas('patient', fn ($patient) => $patient
-                            ->where('first_name', 'like', $like)
-                            ->orWhere('last_name', 'like', $like)
-                            ->orWhere('mrn', 'like', $like));
+                            ->whereRaw('LOWER(first_name) LIKE ?', [$pattern])
+                            ->orWhereRaw('LOWER(last_name) LIKE ?', [$pattern])
+                            ->orWhereRaw('LOWER(mrn) LIKE ?', [$pattern]));
                 });
             });
 
@@ -55,6 +57,51 @@ class InvoiceController extends Controller
                 'create' => $request->user()->can('billing.create'),
             ],
         ]);
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        $hospital = Hospital::default();
+        $status = (string) $request->query('status', '');
+        $search = trim((string) $request->query('search', ''));
+
+        $invoices = Invoice::query()
+            ->where('hospital_id', $hospital->id)
+            ->with('patient:id,mrn,first_name,last_name')
+            ->when(in_array($status, Invoice::STATUSES, true), fn ($q) => $q->where('status', $status))
+            ->when($search !== '', function ($q) use ($search) {
+                $pattern = QuerySearch::pattern($search);
+                $q->where(fn ($sub) => $sub
+                    ->whereRaw('LOWER(invoice_number) LIKE ?', [$pattern])
+                    ->orWhereHas('patient', fn ($patient) => $patient
+                        ->whereRaw('LOWER(first_name) LIKE ?', [$pattern])
+                        ->orWhereRaw('LOWER(last_name) LIKE ?', [$pattern])
+                        ->orWhereRaw('LOWER(mrn) LIKE ?', [$pattern])));
+            })
+            ->orderByDesc('issued_at')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->streamDownload(function () use ($invoices) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Invoice Number', 'Issued Date', 'Due Date', 'MRN', 'Patient', 'Status', 'Subtotal', 'Discount', 'Total', 'Paid', 'Balance']);
+            foreach ($invoices as $invoice) {
+                fputcsv($out, [
+                    $invoice->invoice_number,
+                    $invoice->issued_at?->toDateString(),
+                    $invoice->due_at?->toDateString(),
+                    $invoice->patient?->mrn,
+                    $invoice->patient ? "{$invoice->patient->first_name} {$invoice->patient->last_name}" : '',
+                    $invoice->status,
+                    $invoice->subtotal,
+                    $invoice->discount,
+                    $invoice->total,
+                    $invoice->amount_paid,
+                    number_format((float) $invoice->balance, 2, '.', ''),
+                ]);
+            }
+            fclose($out);
+        }, 'invoices-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     public function analytics(Request $request): Response
@@ -97,10 +144,16 @@ class InvoiceController extends Controller
             ->get();
 
         $daily = (clone $payments)
-            ->selectRaw('DATE(paid_at) as date, COUNT(*) as payment_count, COALESCE(SUM(amount), 0) as total')
-            ->groupByRaw('DATE(paid_at)')
-            ->orderBy('date')
-            ->get();
+            ->orderBy('paid_at')
+            ->get(['paid_at', 'amount'])
+            ->groupBy(fn ($p) => $p->paid_at?->toDateString() ?? '')
+            ->filter(fn ($group, $date) => $date !== '')
+            ->map(fn ($group, $date) => [
+                'date' => $date,
+                'paymentCount' => $group->count(),
+                'total' => round((float) $group->sum('amount'), 2),
+            ])
+            ->values();
 
         $outstanding = Invoice::query()
             ->where('hospital_id', $hospital->id)
@@ -157,11 +210,24 @@ class InvoiceController extends Controller
                 'paymentCount' => (int) $method->payment_count,
                 'total' => (float) $method->total,
             ]),
-            'daily' => $daily->map(fn ($day) => [
-                'date' => $day->date,
-                'paymentCount' => (int) $day->payment_count,
-                'total' => (float) $day->total,
-            ]),
+            'daily' => $daily,
+            'insights' => collect([
+                $invoicePortfolio->total_invoiced > 0 ? [
+                    'tone' => ((float) $invoicePortfolio->total_collected / (float) $invoicePortfolio->total_invoiced) >= 0.75 ? 'success' : 'warning',
+                    'title' => 'Collection Efficiency',
+                    'text' => round(((float) $invoicePortfolio->total_collected / (float) $invoicePortfolio->total_invoiced) * 100, 1).'% of total invoiced value has been collected across active non-void invoices.',
+                ] : null,
+                $methods->first() ? [
+                    'tone' => 'info',
+                    'title' => 'Dominant Payment Channel',
+                    'text' => ucfirst((string) $methods->first()->method).' leads period inflows with '.$methods->first()->payment_count.' transaction(s).',
+                ] : null,
+                (float) $outstanding > 0 ? [
+                    'tone' => 'warning',
+                    'title' => 'Receivables Exposure',
+                    'text' => number_format((float) $outstanding, 2).' remains open across '.(($invoiceStatuses['unpaid']->invoice_count ?? 0) + ($invoiceStatuses['partial']->invoice_count ?? 0)).' unpaid or partially settled invoices.',
+                ] : null,
+            ])->filter()->values(),
             'payments' => (clone $payments)
                 ->with(['invoice.patient', 'recorder'])
                 ->orderByDesc('paid_at')
@@ -170,17 +236,31 @@ class InvoiceController extends Controller
         ]);
     }
 
-    public function create(): Response
+    public function create(Request $request): Response
     {
         $hospital = Hospital::default();
+        $preselectedId = $request->integer('patient_id') ?: null;
+        $patients = Patient::query()
+            ->where('hospital_id', $hospital->id)
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->limit(100)
+            ->get(['id', 'mrn', 'first_name', 'last_name']);
+
+        if ($preselectedId && ! $patients->contains('id', $preselectedId)) {
+            $preselected = Patient::query()
+                ->where('hospital_id', $hospital->id)
+                ->find($preselectedId, ['id', 'mrn', 'first_name', 'last_name']);
+            if ($preselected) {
+                $patients->prepend($preselected);
+            } else {
+                $preselectedId = null;
+            }
+        }
 
         return Inertia::render('Billing/Create', [
-            'patients' => Patient::query()
-                ->where('hospital_id', $hospital->id)
-                ->orderBy('last_name')
-                ->orderBy('first_name')
-                ->limit(100)
-                ->get(['id', 'mrn', 'first_name', 'last_name']),
+            'patients' => $patients,
+            'selectedPatientId' => $preselectedId,
             'currency' => $hospital->currency ?: 'USD',
         ]);
     }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Hospital;
 use App\Models\Patient;
 use App\Models\VitalSign;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -29,13 +30,7 @@ class NursingController extends Controller
         $patients = Patient::query()
             ->where('hospital_id', $hospital->id)
             ->with(['latestVitalSign.recorder:id,name'])
-            ->when($search !== '', fn ($query) => $query->where(function ($query) use ($search) {
-                $like = '%'.$search.'%';
-                $query->where('mrn', 'like', $like)
-                    ->orWhere('first_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('phone', 'like', $like);
-            }))
+            ->when($search !== '', fn ($query) => QuerySearch::whereLike($query, ['mrn', 'first_name', 'last_name', 'phone'], $search))
             ->when($statusFilter === 'pregnant', fn ($query) => $query->whereIn('pregnancy_status', ['Pregnant', 'High Risk Pregnancy', 'Postpartum']))
             ->when($statusFilter === 'ems', fn ($query) => $query->where('is_ems_patient', true))
             ->orderBy('last_name')
@@ -85,13 +80,7 @@ class NursingController extends Controller
             ->where('hospital_id', $hospital->id)
             ->where('is_ems_patient', true)
             ->with(['latestVitalSign.recorder:id,name'])
-            ->when($search !== '', fn ($query) => $query->where(function ($query) use ($search) {
-                $like = '%'.$search.'%';
-                $query->where('mrn', 'like', $like)
-                    ->orWhere('first_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('phone', 'like', $like);
-            }))
+            ->when($search !== '', fn ($query) => QuerySearch::whereLike($query, ['mrn', 'first_name', 'last_name', 'phone'], $search))
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->paginate(12)

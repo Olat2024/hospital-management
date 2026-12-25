@@ -8,6 +8,8 @@ use App\Models\MedicalRecord;
 use App\Models\Medicine;
 use App\Models\PharmacyDispensation;
 use App\Models\PharmacyStockMovement;
+use App\Services\HospitalIntelligenceService;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -15,25 +17,32 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PharmacyController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, HospitalIntelligenceService $intelligence): Response
     {
         $hospital = Hospital::default();
         $search = trim((string) $request->query('search', ''));
         $medicineSearch = trim((string) $request->query('medicine_search', $search));
         $prescriptionSearch = trim((string) $request->query('prescription_search', $search));
+        $stockStatus = (string) $request->query('stock_status', 'all');
+        $rxStatus = (string) $request->query('rx_status', 'all');
+
+        if (! in_array($stockStatus, ['all', 'low', 'out'], true)) {
+            $stockStatus = 'all';
+        }
+        if (! in_array($rxStatus, ['all', 'pending', 'dispensed'], true)) {
+            $rxStatus = 'all';
+        }
 
         $medicines = Medicine::query()
             ->where('hospital_id', $hospital->id)
             ->where('is_active', true)
-            ->when($medicineSearch !== '', fn ($query) => $query->where(function ($query) use ($medicineSearch) {
-                $like = '%'.$medicineSearch.'%';
-                $query->where('name', 'like', $like)
-                    ->orWhere('generic_name', 'like', $like)
-                    ->orWhere('strength', 'like', $like);
-            }))
+            ->when($medicineSearch !== '', fn ($query) => QuerySearch::whereLike($query, ['name', 'generic_name', 'strength'], $medicineSearch))
+            ->when($stockStatus === 'low', fn ($query) => $query->whereColumn('stock_quantity', '<=', 'reorder_level')->where('stock_quantity', '>', 0))
+            ->when($stockStatus === 'out', fn ($query) => $query->where('stock_quantity', 0))
             ->orderBy('name')
             ->paginate(10, ['*'], 'medicines_page')
             ->withQueryString();
@@ -56,11 +65,9 @@ class PharmacyController extends Controller
                 'dispensations.items.medicine:id,name,strength,dosage_form',
                 'dispensations.dispensedBy:id,name',
             ])
-            ->when($prescriptionSearch !== '', fn ($query) => $query->whereHas('patient', fn ($patient) => $patient
-                ->where(fn ($sub) => $sub
-                    ->where('first_name', 'like', '%'.$prescriptionSearch.'%')
-                    ->orWhere('last_name', 'like', '%'.$prescriptionSearch.'%')
-                    ->orWhere('mrn', 'like', '%'.$prescriptionSearch.'%'))))
+            ->when($rxStatus === 'pending', fn ($query) => $query->doesntHave('dispensations'))
+            ->when($rxStatus === 'dispensed', fn ($query) => $query->has('dispensations'))
+            ->when($prescriptionSearch !== '', fn ($query) => $query->whereHas('patient', fn ($patient) => QuerySearch::whereLike($patient, ['first_name', 'last_name', 'mrn'], $prescriptionSearch)))
             ->orderByDesc('created_at')
             ->paginate(10, ['*'], 'prescriptions_page')
             ->withQueryString();
@@ -85,6 +92,11 @@ class PharmacyController extends Controller
             ->limit(25)
             ->get();
 
+        $prescriptionBase = MedicalRecord::query()
+            ->whereNotNull('prescription')
+            ->where('prescription', '!=', '')
+            ->whereHas('patient', fn ($query) => $query->where('hospital_id', $hospital->id));
+
         return Inertia::render('Pharmacy/Index', [
             'medicines' => $medicines,
             'dispensableMedicines' => $dispensableMedicines,
@@ -95,19 +107,50 @@ class PharmacyController extends Controller
                 'search' => $search,
                 'medicine_search' => $medicineSearch,
                 'prescription_search' => $prescriptionSearch,
+                'stock_status' => $stockStatus,
+                'rx_status' => $rxStatus,
             ],
             'summary' => [
                 'medicineCount' => (int) ($medicineSummary->medicine_count ?? 0),
                 'unitsInStock' => (int) ($medicineSummary->units_in_stock ?? 0),
                 'lowStockCount' => (int) ($medicineSummary->low_stock_count ?? 0),
-                'prescriptionCount' => MedicalRecord::query()
-                    ->whereNotNull('prescription')
-                    ->where('prescription', '!=', '')
-                    ->whereHas('patient', fn ($query) => $query->where('hospital_id', $hospital->id))
-                    ->count(),
+                'prescriptionCount' => (clone $prescriptionBase)->count(),
+                'pendingPrescriptionCount' => (clone $prescriptionBase)->doesntHave('dispensations')->count(),
             ],
+            'intelligence' => $intelligence->pharmacyRunway($hospital->id),
             'canManage' => $request->user()->can('pharmacy.manage'),
         ]);
+    }
+
+    public function exportInventory(): StreamedResponse
+    {
+        $hospital = Hospital::default();
+        $medicines = Medicine::query()
+            ->where('hospital_id', $hospital->id)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        return response()->streamDownload(function () use ($medicines) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Name', 'Generic Name', 'Strength', 'Dosage Form', 'Unit Price', 'Stock Quantity', 'Reorder Level', 'Status']);
+            foreach ($medicines as $medicine) {
+                $status = $medicine->stock_quantity === 0
+                    ? 'Out of stock'
+                    : ($medicine->stock_quantity <= $medicine->reorder_level ? 'Low stock' : 'In stock');
+                fputcsv($out, [
+                    $medicine->name,
+                    $medicine->generic_name,
+                    $medicine->strength,
+                    $medicine->dosage_form,
+                    $medicine->unit_price,
+                    $medicine->stock_quantity,
+                    $medicine->reorder_level,
+                    $status,
+                ]);
+            }
+            fclose($out);
+        }, 'pharmacy-inventory-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     public function storeMedicine(Request $request): RedirectResponse

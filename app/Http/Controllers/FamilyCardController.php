@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FamilyCard;
 use App\Models\Hospital;
 use App\Models\Patient;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -15,17 +16,20 @@ use Inertia\Response;
 
 class FamilyCardController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
         $hospital = Hospital::default();
+        $search = trim((string) $request->query('search', ''));
 
         return Inertia::render('FamilyCards/Index', [
             'cards' => FamilyCard::query()
                 ->where('hospital_id', $hospital->id)
+                ->when($search !== '', fn ($query) => QuerySearch::whereLike($query, ['card_number', 'family_name', 'contact_name', 'phone'], $search))
                 ->with(['patients:id,family_card_id,mrn,first_name,last_name'])
                 ->latest()
                 ->paginate(12)
                 ->withQueryString(),
+            'filters' => ['search' => $search],
         ]);
     }
 

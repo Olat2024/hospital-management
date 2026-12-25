@@ -41,7 +41,10 @@ const search = (event) => {
                 <h1 class="clinical-page-title">Billing &amp; invoices</h1>
                 <p class="clinical-page-subtitle">Review invoices, track patient balances, and monitor collections.</p>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <a :href="route('billing.export', { search: filters.search || undefined, status: filters.status || undefined })" class="btn btn-outline-secondary py-2">
+                    <i class="bi bi-download me-1"></i> Export CSV
+                </a>
                 <Link :href="route('billing.analytics')" class="btn btn-outline-primary py-2">
                     <i class="bi bi-graph-up me-1"></i> Payment analytics
                 </Link>

@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 
@@ -9,6 +10,15 @@ const props = defineProps({
 
 const history = props.card.previous_medical_history || {};
 const previousPregnancies = props.card.previous_pregnancies || [];
+const visitCount = computed(() => (props.card.visits || []).length);
+const daysToEdd = computed(() => {
+    if (!props.card.expected_delivery_date) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const edd = new Date(props.card.expected_delivery_date);
+    edd.setHours(0, 0, 0, 0);
+    return Math.ceil((edd.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+});
 
 const form = useForm({
     visit_date: '',
@@ -55,6 +65,54 @@ const submitVisit = () => form.post(route('antenatal.visits.store', props.card.i
                     <Link :href="route('patients.show', card.patient.id)" class="btn btn-primary">Patient chart</Link>
                 </div>
             </header>
+
+            <section class="row g-3 mb-4" aria-label="Maternal overview">
+                <div class="col-sm-6 col-xl-3">
+                    <div class="kpi-tile kpi-tile-rose h-100">
+                        <span class="kpi-tile-icon"><i class="bi bi-calendar-heart" /></span>
+                        <div>
+                            <div class="kpi-tile-label">L.M.P.</div>
+                            <div class="kpi-tile-value" style="font-size: 1.25rem">{{ dateLabel(card.last_menstrual_period) }}</div>
+                            <div class="kpi-tile-sub">Booked {{ dateLabel(card.booking_date) }}</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-sm-6 col-xl-3">
+                    <div class="kpi-tile kpi-tile-teal h-100">
+                        <span class="kpi-tile-icon"><i class="bi bi-calendar2-check" /></span>
+                        <div>
+                            <div class="kpi-tile-label">E.D.D.</div>
+                            <div class="kpi-tile-value" style="font-size: 1.25rem">{{ dateLabel(card.expected_delivery_date) }}</div>
+                            <div class="kpi-tile-sub">
+                                <span v-if="daysToEdd === null">Expected delivery date</span>
+                                <span v-else-if="daysToEdd > 0">{{ daysToEdd }} day{{ daysToEdd === 1 ? '' : 's' }} remaining</span>
+                                <span v-else-if="daysToEdd === 0" class="text-warning fw-semibold">Due today</span>
+                                <span v-else class="text-danger fw-semibold">{{ Math.abs(daysToEdd) }} day{{ Math.abs(daysToEdd) === 1 ? '' : 's' }} past EDD</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-sm-6 col-xl-3">
+                    <div class="kpi-tile kpi-tile-blue h-100">
+                        <span class="kpi-tile-icon"><i class="bi bi-clock-history" /></span>
+                        <div>
+                            <div class="kpi-tile-label">Booking gestation</div>
+                            <div class="kpi-tile-value" style="font-size: 1.25rem">{{ card.pregnancy_duration_at_booking || '—' }}</div>
+                            <div class="kpi-tile-sub">Living children: {{ card.living_children ?? '—' }}</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-sm-6 col-xl-3">
+                    <div class="kpi-tile kpi-tile-violet h-100">
+                        <span class="kpi-tile-icon"><i class="bi bi-clipboard2-pulse" /></span>
+                        <div>
+                            <div class="kpi-tile-label">Recorded visits</div>
+                            <div class="kpi-tile-value">{{ visitCount }}</div>
+                            <div class="kpi-tile-sub">{{ previousPregnancies.length }} prior pregnanc{{ previousPregnancies.length === 1 ? 'y' : 'ies' }}</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
 
             <section class="card clinical-form-card mb-4">
                 <div class="card-header">

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import Pagination from '@/Components/Pagination.vue';
+import ClinicalModal from '@/Components/ClinicalModal.vue';
 import { confirmAction } from '@/Composables/useSweetAlert';
 
 const props = defineProps({
@@ -12,6 +13,7 @@ const props = defineProps({
     stockMovements: { type: Array, default: () => [] },
     filters: Object,
     summary: Object,
+    intelligence: { type: Object, default: () => ({ forecasts: [], atRisk: [], atRiskCount: 0, restockEstimatedValue: 0 }) },
     currency: String,
     canManage: Boolean,
 });
@@ -19,7 +21,12 @@ const props = defineProps({
 const search = ref(props.filters.search || '');
 const medicineSearch = ref(props.filters.medicine_search || '');
 const prescriptionSearch = ref(props.filters.prescription_search || '');
+const stockStatus = ref(props.filters.stock_status || 'all');
+const rxStatus = ref(props.filters.rx_status || 'all');
 const activePrescription = ref(null);
+const activePrescriptionRecord = ref(null);
+const showAddMedicineModal = ref(false);
+const showAiAdvisorModal = ref(false);
 const medicineForm = useForm({
     name: '',
     generic_name: '',
@@ -73,32 +80,61 @@ const applySearch = () => {
     prescriptionSearch.value = search.value;
     router.get(route('pharmacy.index'), {
         search: search.value || undefined,
+        stock_status: stockStatus.value !== 'all' ? stockStatus.value : undefined,
+        rx_status: rxStatus.value !== 'all' ? rxStatus.value : undefined,
     }, { preserveState: true, replace: true });
 };
 
 const applyMedicineSearch = () => router.get(route('pharmacy.index'), {
     medicine_search: medicineSearch.value || undefined,
     prescription_search: prescriptionSearch.value || undefined,
+    stock_status: stockStatus.value !== 'all' ? stockStatus.value : undefined,
+    rx_status: rxStatus.value !== 'all' ? rxStatus.value : undefined,
 }, { preserveState: true, preserveScroll: true, replace: true });
 
 const applyPrescriptionSearch = () => router.get(route('pharmacy.index'), {
     medicine_search: medicineSearch.value || undefined,
     prescription_search: prescriptionSearch.value || undefined,
+    stock_status: stockStatus.value !== 'all' ? stockStatus.value : undefined,
+    rx_status: rxStatus.value !== 'all' ? rxStatus.value : undefined,
 }, { preserveState: true, preserveScroll: true, replace: true });
+
+const setStockStatus = (value) => {
+    stockStatus.value = value;
+    applyMedicineSearch();
+};
+
+const setRxStatus = (value) => {
+    rxStatus.value = value;
+    applyPrescriptionSearch();
+};
 
 const addMedicine = () => medicineForm.post(route('pharmacy.medicines.store'), {
     preserveScroll: true,
-    onSuccess: () => medicineForm.reset(),
+    onSuccess: () => {
+        medicineForm.reset();
+        showAddMedicineModal.value = false;
+    },
 });
+
+const stockTargetMedicine = ref(null);
 
 const openStock = (medicine) => {
     stockForm.reset();
+    stockForm.clearErrors();
+    stockTargetMedicine.value = medicine;
     stockForm.medicine_id = medicine.id;
+};
+
+const closeStockModal = () => {
+    stockTargetMedicine.value = null;
+    stockForm.reset();
+    stockForm.clearErrors();
 };
 
 const receiveStock = () => stockForm.post(route('pharmacy.stock.store', stockForm.medicine_id), {
     preserveScroll: true,
-    onSuccess: () => stockForm.reset(),
+    onSuccess: () => closeStockModal(),
 });
 
 const editMedicine = (medicine) => {
@@ -126,9 +162,18 @@ const updateMedicine = () => editMedicineForm.patch(route('pharmacy.medicines.up
 });
 
 const openDispense = (prescription) => {
-    activePrescription.value = activePrescription.value === prescription.id ? null : prescription.id;
+    activePrescription.value = prescription.id;
+    activePrescriptionRecord.value = prescription;
     dispenseForm.reset();
+    dispenseForm.clearErrors();
     dispenseForm.items = [{ medicine_id: '', quantity: 1 }];
+};
+
+const closeDispense = () => {
+    activePrescription.value = null;
+    activePrescriptionRecord.value = null;
+    dispenseForm.reset();
+    dispenseForm.clearErrors();
 };
 
 const addDispenseItem = () => dispenseForm.items.push({ medicine_id: '', quantity: 1 });
@@ -138,10 +183,7 @@ const removeDispenseItem = (index) => {
 
 const dispense = (recordId) => dispenseForm.post(route('pharmacy.dispense', recordId), {
     preserveScroll: true,
-    onSuccess: () => {
-        activePrescription.value = null;
-        dispenseForm.reset();
-    },
+    onSuccess: () => closeDispense(),
 });
 
 const archiveMedicine = async (medicine) => {
@@ -199,11 +241,29 @@ const analyticsCards = computed(() => [
                 <h1 class="app-page-title">Pharmacy</h1>
                 <p class="app-page-description">Manage medicine stock and dispense against clinical prescriptions.</p>
             </div>
-            <form class="app-page-header-actions" @submit.prevent="applySearch">
-                <label for="pharmacy-search" class="visually-hidden">Search pharmacy</label>
-                <input id="pharmacy-search" v-model="search" class="form-control" placeholder="Search medicines or patients">
-                <button class="btn btn-outline-primary" type="submit"><i class="bi bi-search" /></button>
-            </form>
+            <div class="app-page-header-actions">
+                <form class="d-flex gap-1" @submit.prevent="applySearch">
+                    <label for="pharmacy-search" class="visually-hidden">Search pharmacy</label>
+                    <input id="pharmacy-search" v-model="search" class="form-control" placeholder="Search medicines or patients">
+                    <button class="btn btn-outline-primary" type="submit"><i class="bi bi-search" /></button>
+                </form>
+                <button
+                    type="button"
+                    class="btn btn-outline-primary"
+                    @click="showAiAdvisorModal = true"
+                >
+                    <i class="bi bi-stars me-1" /> AI Forecast
+                    <span v-if="intelligence?.atRiskCount" class="badge bg-danger ms-1">{{ intelligence.atRiskCount }}</span>
+                </button>
+                <button
+                    v-if="canManage"
+                    type="button"
+                    class="btn btn-primary"
+                    @click="showAddMedicineModal = true"
+                >
+                    <i class="bi bi-plus-lg me-1" /> Add medicine
+                </button>
+            </div>
         </div>
 
         <section class="row g-3 mb-4 pharmacy-analytics" aria-label="Pharmacy analytics">
@@ -221,116 +281,55 @@ const analyticsCards = computed(() => [
             </div>
         </section>
 
-        <div v-if="canManage" class="card shadow-sm mb-4">
-            <div class="card-header bg-white py-3"><h5 class="mb-0">Add medicine to inventory</h5></div>
-            <div class="card-body">
-                <form @submit.prevent="addMedicine">
-                    <div class="row g-3 align-items-end">
-                        <div class="col-md-4">
-                            <label for="medicine-name" class="form-label">Brand / medicine name</label>
-                            <input id="medicine-name" v-model="medicineForm.name" class="form-control" :class="{ 'is-invalid': medicineForm.errors.name }" required>
-                            <div class="invalid-feedback">{{ medicineForm.errors.name }}</div>
+        <!-- AI Stock & Demand Intelligence -->
+        <section v-if="intelligence" class="card ai-command-card mb-4" aria-label="AI pharmacy demand forecast">
+            <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3 py-3 px-4">
+                <div class="d-flex align-items-start gap-3">
+                    <span class="ai-pill mt-1"><i class="bi bi-stars" /> AI Demand Forecast</span>
+                    <div>
+                        <div class="fw-semibold text-dark">
+                            <template v-if="intelligence.atRiskCount > 0">
+                                {{ intelligence.atRiskCount }} medicine{{ intelligence.atRiskCount === 1 ? '' : 's' }} projected below 7-day stock runway or reorder threshold
+                            </template>
+                            <template v-else>
+                                All active medicines hold safe stock runway based on 30-day dispensing velocity
+                            </template>
                         </div>
-                        <div class="col-md-4">
-                            <label for="medicine-generic" class="form-label">Generic name</label>
-                            <input id="medicine-generic" v-model="medicineForm.generic_name" class="form-control" :class="{ 'is-invalid': medicineForm.errors.generic_name }">
-                            <div class="invalid-feedback">{{ medicineForm.errors.generic_name }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-2">
-                            <label for="medicine-strength" class="form-label">Strength</label>
-                            <input id="medicine-strength" v-model="medicineForm.strength" class="form-control" :class="{ 'is-invalid': medicineForm.errors.strength }" placeholder="e.g. 250 mg">
-                            <div class="invalid-feedback">{{ medicineForm.errors.strength }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-2">
-                            <label for="medicine-form" class="form-label">Dosage form</label>
-                            <input id="medicine-form" v-model="medicineForm.dosage_form" class="form-control" :class="{ 'is-invalid': medicineForm.errors.dosage_form }" placeholder="Tablet">
-                            <div class="invalid-feedback">{{ medicineForm.errors.dosage_form }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-3">
-                            <label for="medicine-unit-price" class="form-label">Price per unit ({{ currency || 'USD' }})</label>
-                            <input id="medicine-unit-price" v-model="medicineForm.unit_price" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': medicineForm.errors.unit_price }" required>
-                            <div class="invalid-feedback">{{ medicineForm.errors.unit_price }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-3">
-                            <label for="medicine-initial-stock" class="form-label">Opening stock (units)</label>
-                            <input id="medicine-initial-stock" v-model="medicineForm.initial_stock" type="number" min="0" class="form-control" :class="{ 'is-invalid': medicineForm.errors.initial_stock }" required>
-                            <div class="invalid-feedback">{{ medicineForm.errors.initial_stock }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-3">
-                            <label for="medicine-reorder-level" class="form-label">Reorder level (units)</label>
-                            <input id="medicine-reorder-level" v-model="medicineForm.reorder_level" type="number" min="0" class="form-control" :class="{ 'is-invalid': medicineForm.errors.reorder_level }" required>
-                            <div class="invalid-feedback">{{ medicineForm.errors.reorder_level }}</div>
-                        </div>
-                        <div class="col-md-3 d-grid">
-                            <button type="submit" class="btn btn-primary" :disabled="medicineForm.processing">
-                                <span v-if="medicineForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-                                Add medicine
-                            </button>
+                        <div class="small text-muted mt-1">
+                            <template v-if="intelligence.restockEstimatedValue > 0">
+                                Estimated restock budget to restore 21-day safety cover: <strong>{{ formatMoney(intelligence.restockEstimatedValue) }}</strong>
+                            </template>
+                            <template v-else>
+                                No immediate replenishment expenditure required.
+                            </template>
                         </div>
                     </div>
-                </form>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" @click="showAiAdvisorModal = true">
+                    Open restock advisor <i class="bi bi-arrow-right ms-1" />
+                </button>
             </div>
-        </div>
-
-        <div v-if="canManage && editingMedicineId" class="card shadow-sm mb-4 border-primary">
-            <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
-                <h5 class="mb-0">Edit medicine</h5>
-                <button type="button" class="btn-close" aria-label="Cancel editing" @click="cancelEditMedicine" />
-            </div>
-            <div class="card-body">
-                <form @submit.prevent="updateMedicine">
-                    <div class="row g-3 align-items-end">
-                        <div class="col-md-4">
-                            <label for="edit-medicine-name" class="form-label">Brand / medicine name</label>
-                            <input id="edit-medicine-name" v-model="editMedicineForm.name" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.name }" required>
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.name }}</div>
-                        </div>
-                        <div class="col-md-4">
-                            <label for="edit-medicine-generic" class="form-label">Generic name</label>
-                            <input id="edit-medicine-generic" v-model="editMedicineForm.generic_name" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.generic_name }">
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.generic_name }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-2">
-                            <label for="edit-medicine-strength" class="form-label">Strength</label>
-                            <input id="edit-medicine-strength" v-model="editMedicineForm.strength" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.strength }">
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.strength }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-2">
-                            <label for="edit-medicine-form" class="form-label">Dosage form</label>
-                            <input id="edit-medicine-form" v-model="editMedicineForm.dosage_form" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.dosage_form }">
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.dosage_form }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-3">
-                            <label for="edit-medicine-price" class="form-label">Unit price ({{ currency }})</label>
-                            <input id="edit-medicine-price" v-model="editMedicineForm.unit_price" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.unit_price }" required>
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.unit_price }}</div>
-                        </div>
-                        <div class="col-sm-6 col-md-3">
-                            <label for="edit-medicine-reorder" class="form-label">Reorder level (units)</label>
-                            <input id="edit-medicine-reorder" v-model="editMedicineForm.reorder_level" type="number" min="0" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.reorder_level }" required>
-                            <div class="invalid-feedback">{{ editMedicineForm.errors.reorder_level }}</div>
-                        </div>
-                        <div class="col-md-3 d-flex gap-2">
-                            <button type="button" class="btn btn-outline-secondary" @click="cancelEditMedicine">Cancel</button>
-                            <button type="submit" class="btn btn-primary" :disabled="editMedicineForm.processing">
-                                <span v-if="editMedicineForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-                                Save changes
-                            </button>
-                        </div>
-                    </div>
-                </form>
-            </div>
-        </div>
+        </section>
 
         <div class="card shadow-sm mb-4">
             <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
-                <h5 class="mb-0">Medicine inventory</h5>
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <h5 class="mb-0">Medicine inventory</h5>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Filter stock status">
+                        <button type="button" class="btn" :class="stockStatus === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStockStatus('all')">All</button>
+                        <button type="button" class="btn" :class="stockStatus === 'low' ? 'btn-warning' : 'btn-outline-secondary'" @click="setStockStatus('low')">Low stock</button>
+                        <button type="button" class="btn" :class="stockStatus === 'out' ? 'btn-danger' : 'btn-outline-secondary'" @click="setStockStatus('out')">Out of stock</button>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
                     <form class="d-flex gap-1" @submit.prevent="applyMedicineSearch">
                         <label for="medicine-inventory-search" class="visually-hidden">Filter medicines</label>
                         <input id="medicine-inventory-search" v-model="medicineSearch" class="form-control form-control-sm" placeholder="Filter medicines">
                         <button class="btn btn-sm btn-outline-secondary" type="submit" aria-label="Filter medicines"><i class="bi bi-search" /></button>
                     </form>
+                    <a :href="route('pharmacy.export')" class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-download me-1" /> CSV
+                    </a>
                     <span class="small text-muted text-nowrap">{{ medicines.total }} items</span>
                 </div>
             </div>
@@ -382,37 +381,23 @@ const analyticsCards = computed(() => [
             </div>
         </div>
 
-        <div v-if="canManage && stockForm.medicine_id" class="card shadow-sm mb-4 border-primary">
-            <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
-                <h5 class="mb-0">Receive stock: {{ selectedMedicine?.name }}</h5>
-                <button type="button" class="btn-close" aria-label="Close" @click="stockForm.reset()" />
-            </div>
-            <div class="card-body">
-                <form class="row g-3 align-items-end" @submit.prevent="receiveStock">
-                    <div class="col-md-3">
-                        <label for="stock-quantity" class="form-label">Quantity received</label>
-                        <input id="stock-quantity" v-model="stockForm.quantity" type="number" min="1" class="form-control" :class="{ 'is-invalid': stockForm.errors.quantity }" required>
-                        <div class="invalid-feedback">{{ stockForm.errors.quantity }}</div>
-                    </div>
-                    <div class="col-md-6">
-                        <label for="stock-reference" class="form-label">Supplier / reference</label>
-                        <input id="stock-reference" v-model="stockForm.reference" class="form-control" :class="{ 'is-invalid': stockForm.errors.reference }">
-                        <div class="invalid-feedback">{{ stockForm.errors.reference }}</div>
-                    </div>
-                    <div class="col-md-3 d-grid">
-                        <button type="submit" class="btn btn-primary" :disabled="stockForm.processing">Record stock receipt</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
         <div class="card shadow-sm">
             <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
                 <div>
-                    <h5 class="mb-0">Prescriptions</h5>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <h5 class="mb-0">Prescriptions</h5>
+                        <span v-if="summary.pendingPrescriptionCount" class="badge bg-warning text-dark">
+                            {{ summary.pendingPrescriptionCount }} awaiting dispensing
+                        </span>
+                    </div>
                     <p class="small text-muted mb-0">Confirm medicine, strength, form, and quantity against the doctor's prescription before dispensing.</p>
                 </div>
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Filter prescription status">
+                        <button type="button" class="btn" :class="rxStatus === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="setRxStatus('all')">All</button>
+                        <button type="button" class="btn" :class="rxStatus === 'pending' ? 'btn-warning' : 'btn-outline-secondary'" @click="setRxStatus('pending')">Awaiting</button>
+                        <button type="button" class="btn" :class="rxStatus === 'dispensed' ? 'btn-success' : 'btn-outline-secondary'" @click="setRxStatus('dispensed')">Dispensed</button>
+                    </div>
                     <form class="d-flex gap-1" @submit.prevent="applyPrescriptionSearch">
                         <label for="prescription-patient-search" class="visually-hidden">Filter prescriptions by patient</label>
                         <input id="prescription-patient-search" v-model="prescriptionSearch" class="form-control form-control-sm" placeholder="Filter by patient or MRN">
@@ -445,71 +430,11 @@ const analyticsCards = computed(() => [
                             </div>
                         </div>
                         <div v-if="canManage" class="align-self-start">
-                            <button type="button" class="btn btn-sm" :class="activePrescription === prescription.id ? 'btn-outline-secondary' : 'btn-success'" @click="openDispense(prescription)">
-                                {{ activePrescription === prescription.id ? 'Close' : 'Record dispensing' }}
+                            <button type="button" class="btn btn-sm btn-success" @click="openDispense(prescription)">
+                                <i class="bi bi-bag-check me-1" /> Record dispensing
                             </button>
                         </div>
                     </div>
-                    <form v-if="canManage && activePrescription === prescription.id" class="border-top mt-3 pt-3" @submit.prevent="dispense(prescription.id)">
-                        <div v-for="(item, index) in dispenseForm.items" :key="index" class="row g-2 align-items-start mb-2">
-                            <div class="col-md-8">
-                                <label :for="`dispense-medicine-${index}`" class="form-label">Medicine</label>
-                                <select :id="`dispense-medicine-${index}`" v-model="item.medicine_id" class="form-select" :class="{ 'is-invalid': dispenseForm.errors[`items.${index}.medicine_id`] }" required>
-                                    <option value="" disabled>Select medicine in stock</option>
-                                    <option v-for="medicine in dispensableMedicines" :key="medicine.id" :value="medicine.id" :disabled="dispenseForm.items.some((other, otherIndex) => otherIndex !== index && Number(other.medicine_id) === medicine.id)">
-                                        {{ medicineLabel(medicine) }} — {{ formatMoney(medicine.unit_price) }} per unit · {{ medicine.stock_quantity }} in stock
-                                    </option>
-                                </select>
-                                <div class="invalid-feedback">{{ dispenseForm.errors[`items.${index}.medicine_id`] }}</div>
-                            </div>
-                            <div class="col-8 col-md-3">
-                                <label :for="`dispense-quantity-${index}`" class="form-label">Units dispensed</label>
-                                <input :id="`dispense-quantity-${index}`" v-model="item.quantity" type="number" min="1" :max="medicineStockFor(item.medicine_id)?.stock_quantity" class="form-control" :class="{ 'is-invalid': dispenseForm.errors[`items.${index}.quantity`] }" required>
-                                <div class="invalid-feedback">{{ dispenseForm.errors[`items.${index}.quantity`] }}</div>
-                            </div>
-                            <div class="col-4 col-md-1 d-flex justify-content-end pt-md-4">
-                                <button type="button" class="btn btn-outline-danger" :disabled="dispenseForm.items.length === 1" :aria-label="`Remove medicine ${index + 1}`" @click="removeDispenseItem(index)">
-                                    <i class="bi bi-trash" />
-                                </button>
-                            </div>
-                            <div v-if="medicineStockFor(item.medicine_id)" class="col-12">
-                                <div class="dispense-stock-monitor" :class="{ 'dispense-stock-empty': remainingAfterDispense(index) === 0 }">
-                                    <div class="d-flex flex-wrap justify-content-between gap-2">
-                                        <span><i class="bi bi-box-seam me-1"></i> Current stock <strong>{{ medicineStockFor(item.medicine_id).stock_quantity }} units</strong></span>
-                                        <span>Remaining after dispensing <strong>{{ remainingAfterDispense(index) }} units</strong></span>
-                                    </div>
-                                    <div class="dispense-stock-track" role="progressbar" :aria-valuenow="remainingAfterDispense(index)" aria-valuemin="0" :aria-valuemax="medicineStockFor(item.medicine_id).stock_quantity" :aria-label="`Remaining ${medicineLabel(medicineStockFor(item.medicine_id))} stock after dispense`">
-                                        <span :style="{ width: `${medicineStockFor(item.medicine_id).stock_quantity ? remainingAfterDispense(index) / medicineStockFor(item.medicine_id).stock_quantity * 100 : 0}%` }" />
-                                    </div>
-                                    <small v-if="remainingAfterDispense(index) === 0" class="text-danger">This dispense will use all available stock.</small>
-                                </div>
-                                <div class="small text-muted mt-1">
-                                    Line total: {{ formatMoney(Number(medicineStockFor(item.medicine_id).unit_price) * (Number(item.quantity) || 0)) }}
-                                </div>
-                            </div>
-                        </div>
-                        <div v-if="dispenseForm.errors.items" class="text-danger small mb-2">{{ dispenseForm.errors.items }}</div>
-                        <button type="button" class="btn btn-sm btn-outline-primary mb-3" @click="addDispenseItem">
-                            <i class="bi bi-plus-lg me-1"></i> Add another medicine
-                        </button>
-                        <div class="mb-3">
-                            <div class="d-flex justify-content-between align-items-center rounded bg-light px-3 py-2 fw-semibold">
-                                <span>Invoice total</span>
-                                <span>{{ formatMoney(dispenseTotal) }}</span>
-                            </div>
-                        </div>
-                        <div class="mb-3">
-                            <label :for="`dispense-notes-${prescription.id}`" class="form-label">Dispensing notes</label>
-                            <input :id="`dispense-notes-${prescription.id}`" v-model="dispenseForm.notes" class="form-control" :class="{ 'is-invalid': dispenseForm.errors.notes }" placeholder="Optional notes">
-                            <div class="invalid-feedback">{{ dispenseForm.errors.notes }}</div>
-                        </div>
-                        <div class="d-flex justify-content-end">
-                            <button type="submit" class="btn btn-success" :disabled="dispenseForm.processing || dispensableMedicines.length === 0">
-                                <span v-if="dispenseForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-                                Confirm dispensing
-                            </button>
-                        </div>
-                    </form>
                 </div>
                 <div v-if="prescriptions.data.length === 0" class="text-center py-5 text-muted">
                     No prescriptions found.
@@ -562,6 +487,298 @@ const analyticsCards = computed(() => [
                 </table>
             </div>
         </div>
+
+        <!-- Add Medicine Modal -->
+        <ClinicalModal
+            :show="canManage && showAddMedicineModal"
+            title="Add medicine to inventory"
+            subtitle="Create an active formulary item with opening stock and reorder alert level."
+            eyebrow="Pharmacy formulary"
+            icon="bi-capsule"
+            size="lg"
+            @close="showAddMedicineModal = false"
+        >
+            <form id="add-medicine-form" @submit.prevent="addMedicine">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="medicine-name" class="form-label">Brand / medicine name</label>
+                        <input id="medicine-name" v-model="medicineForm.name" class="form-control" :class="{ 'is-invalid': medicineForm.errors.name }" required>
+                        <div class="invalid-feedback">{{ medicineForm.errors.name }}</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="medicine-generic" class="form-label">Generic name</label>
+                        <input id="medicine-generic" v-model="medicineForm.generic_name" class="form-control" :class="{ 'is-invalid': medicineForm.errors.generic_name }">
+                        <div class="invalid-feedback">{{ medicineForm.errors.generic_name }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="medicine-strength" class="form-label">Strength</label>
+                        <input id="medicine-strength" v-model="medicineForm.strength" class="form-control" :class="{ 'is-invalid': medicineForm.errors.strength }" placeholder="e.g. 250 mg">
+                        <div class="invalid-feedback">{{ medicineForm.errors.strength }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="medicine-form" class="form-label">Dosage form</label>
+                        <input id="medicine-form" v-model="medicineForm.dosage_form" class="form-control" :class="{ 'is-invalid': medicineForm.errors.dosage_form }" placeholder="Tablet">
+                        <div class="invalid-feedback">{{ medicineForm.errors.dosage_form }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="medicine-unit-price" class="form-label">Price per unit ({{ currency || 'USD' }})</label>
+                        <input id="medicine-unit-price" v-model="medicineForm.unit_price" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': medicineForm.errors.unit_price }" required>
+                        <div class="invalid-feedback">{{ medicineForm.errors.unit_price }}</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="medicine-initial-stock" class="form-label">Opening stock (units)</label>
+                        <input id="medicine-initial-stock" v-model="medicineForm.initial_stock" type="number" min="0" class="form-control" :class="{ 'is-invalid': medicineForm.errors.initial_stock }" required>
+                        <div class="invalid-feedback">{{ medicineForm.errors.initial_stock }}</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="medicine-reorder-level" class="form-label">Reorder level (units)</label>
+                        <input id="medicine-reorder-level" v-model="medicineForm.reorder_level" type="number" min="0" class="form-control" :class="{ 'is-invalid': medicineForm.errors.reorder_level }" required>
+                        <div class="invalid-feedback">{{ medicineForm.errors.reorder_level }}</div>
+                    </div>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="showAddMedicineModal = false">Cancel</button>
+                <button type="submit" form="add-medicine-form" class="btn btn-primary" :disabled="medicineForm.processing">
+                    <span v-if="medicineForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+                    Add medicine
+                </button>
+            </template>
+        </ClinicalModal>
+
+        <!-- Edit Medicine Modal -->
+        <ClinicalModal
+            :show="!!(canManage && editingMedicineId)"
+            title="Edit medicine"
+            :subtitle="editMedicineForm.name || ''"
+            eyebrow="Update formulary details"
+            icon="bi-pencil-square"
+            size="lg"
+            @close="cancelEditMedicine"
+        >
+            <form id="edit-medicine-form-el" @submit.prevent="updateMedicine">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="edit-medicine-name" class="form-label">Brand / medicine name</label>
+                        <input id="edit-medicine-name" v-model="editMedicineForm.name" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.name }" required>
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.name }}</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="edit-medicine-generic" class="form-label">Generic name</label>
+                        <input id="edit-medicine-generic" v-model="editMedicineForm.generic_name" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.generic_name }">
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.generic_name }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="edit-medicine-strength" class="form-label">Strength</label>
+                        <input id="edit-medicine-strength" v-model="editMedicineForm.strength" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.strength }">
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.strength }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="edit-medicine-form" class="form-label">Dosage form</label>
+                        <input id="edit-medicine-form" v-model="editMedicineForm.dosage_form" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.dosage_form }">
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.dosage_form }}</div>
+                    </div>
+                    <div class="col-sm-6 col-md-4">
+                        <label for="edit-medicine-price" class="form-label">Unit price ({{ currency }})</label>
+                        <input id="edit-medicine-price" v-model="editMedicineForm.unit_price" type="number" min="0.01" step="0.01" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.unit_price }" required>
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.unit_price }}</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="edit-medicine-reorder" class="form-label">Reorder level (units)</label>
+                        <input id="edit-medicine-reorder" v-model="editMedicineForm.reorder_level" type="number" min="0" class="form-control" :class="{ 'is-invalid': editMedicineForm.errors.reorder_level }" required>
+                        <div class="invalid-feedback">{{ editMedicineForm.errors.reorder_level }}</div>
+                    </div>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="cancelEditMedicine">Cancel</button>
+                <button type="submit" form="edit-medicine-form-el" class="btn btn-primary" :disabled="editMedicineForm.processing">
+                    <span v-if="editMedicineForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+                    Save changes
+                </button>
+            </template>
+        </ClinicalModal>
+
+        <!-- Receive Stock Modal -->
+        <ClinicalModal
+            :show="!!(canManage && stockForm.medicine_id)"
+            :title="`Receive stock: ${stockTargetMedicine?.name || selectedMedicine?.name || ''}`"
+            :subtitle="`Current stock: ${(stockTargetMedicine?.stock_quantity ?? selectedMedicine?.stock_quantity ?? 0)} units`"
+            eyebrow="Inventory replenishment"
+            icon="bi-box-seam"
+            size="md"
+            @close="closeStockModal"
+        >
+            <form id="receive-stock-form" @submit.prevent="receiveStock">
+                <div class="mb-3">
+                    <label for="stock-quantity" class="form-label">Quantity received</label>
+                    <input id="stock-quantity" v-model="stockForm.quantity" type="number" min="1" class="form-control" :class="{ 'is-invalid': stockForm.errors.quantity }" required>
+                    <div class="invalid-feedback">{{ stockForm.errors.quantity }}</div>
+                </div>
+                <div class="mb-3">
+                    <label for="stock-reference" class="form-label">Supplier / invoice reference</label>
+                    <input id="stock-reference" v-model="stockForm.reference" class="form-control" :class="{ 'is-invalid': stockForm.errors.reference }" placeholder="e.g. PO-2026-042">
+                    <div class="invalid-feedback">{{ stockForm.errors.reference }}</div>
+                </div>
+                <div v-if="Number(stockForm.quantity) > 0" class="p-3 rounded-3 bg-light border small d-flex justify-content-between">
+                    <span>Projected stock after receipt</span>
+                    <strong>{{ (stockTargetMedicine?.stock_quantity ?? selectedMedicine?.stock_quantity ?? 0) + Number(stockForm.quantity) }} units</strong>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="closeStockModal">Cancel</button>
+                <button type="submit" form="receive-stock-form" class="btn btn-primary" :disabled="stockForm.processing">
+                    <span v-if="stockForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+                    Record stock receipt
+                </button>
+            </template>
+        </ClinicalModal>
+
+        <!-- Dispense Prescription Modal -->
+        <ClinicalModal
+            :show="!!(canManage && activePrescriptionRecord)"
+            title="Record prescription dispensing"
+            :subtitle="activePrescriptionRecord ? `${activePrescriptionRecord.patient.first_name} ${activePrescriptionRecord.patient.last_name} (${activePrescriptionRecord.patient.mrn})` : ''"
+            eyebrow="Medication verification & billing"
+            icon="bi-bag-check"
+            size="lg"
+            @close="closeDispense"
+        >
+            <div v-if="activePrescriptionRecord" class="p-3 rounded-3 bg-light border mb-3 small">
+                <div class="fw-bold text-dark mb-1">Doctor's Prescription</div>
+                <div>{{ activePrescriptionRecord.prescription }}</div>
+            </div>
+            <form v-if="activePrescriptionRecord" id="dispense-prescription-form" @submit.prevent="dispense(activePrescriptionRecord.id)">
+                <div v-for="(item, index) in dispenseForm.items" :key="index" class="row g-2 align-items-start mb-3">
+                    <div class="col-md-8">
+                        <label :for="`dispense-medicine-${index}`" class="form-label">Medicine</label>
+                        <select :id="`dispense-medicine-${index}`" v-model="item.medicine_id" class="form-select" :class="{ 'is-invalid': dispenseForm.errors[`items.${index}.medicine_id`] }" required>
+                            <option value="" disabled>Select medicine in stock</option>
+                            <option v-for="medicine in dispensableMedicines" :key="medicine.id" :value="medicine.id" :disabled="dispenseForm.items.some((other, otherIndex) => otherIndex !== index && Number(other.medicine_id) === medicine.id)">
+                                {{ medicineLabel(medicine) }} — {{ formatMoney(medicine.unit_price) }} per unit · {{ medicine.stock_quantity }} in stock
+                            </option>
+                        </select>
+                        <div class="invalid-feedback">{{ dispenseForm.errors[`items.${index}.medicine_id`] }}</div>
+                    </div>
+                    <div class="col-8 col-md-3">
+                        <label :for="`dispense-quantity-${index}`" class="form-label">Units</label>
+                        <input :id="`dispense-quantity-${index}`" v-model="item.quantity" type="number" min="1" :max="medicineStockFor(item.medicine_id)?.stock_quantity" class="form-control" :class="{ 'is-invalid': dispenseForm.errors[`items.${index}.quantity`] }" required>
+                        <div class="invalid-feedback">{{ dispenseForm.errors[`items.${index}.quantity`] }}</div>
+                    </div>
+                    <div class="col-4 col-md-1 d-flex justify-content-end pt-md-4">
+                        <button type="button" class="btn btn-outline-danger" :disabled="dispenseForm.items.length === 1" :aria-label="`Remove medicine ${index + 1}`" @click="removeDispenseItem(index)">
+                            <i class="bi bi-trash" />
+                        </button>
+                    </div>
+                    <div v-if="medicineStockFor(item.medicine_id)" class="col-12">
+                        <div class="dispense-stock-monitor" :class="{ 'dispense-stock-empty': remainingAfterDispense(index) === 0 }">
+                            <div class="d-flex flex-wrap justify-content-between gap-2">
+                                <span><i class="bi bi-box-seam me-1"></i> Current stock <strong>{{ medicineStockFor(item.medicine_id).stock_quantity }} units</strong></span>
+                                <span>Remaining after dispensing <strong>{{ remainingAfterDispense(index) }} units</strong></span>
+                            </div>
+                            <div class="dispense-stock-track" role="progressbar" :aria-valuenow="remainingAfterDispense(index)" aria-valuemin="0" :aria-valuemax="medicineStockFor(item.medicine_id).stock_quantity">
+                                <span :style="{ width: `${medicineStockFor(item.medicine_id).stock_quantity ? remainingAfterDispense(index) / medicineStockFor(item.medicine_id).stock_quantity * 100 : 0}%` }" />
+                            </div>
+                            <small v-if="remainingAfterDispense(index) === 0" class="text-danger">This dispense will deplete all available stock.</small>
+                        </div>
+                        <div class="small text-muted mt-1">
+                            Line total: {{ formatMoney(Number(medicineStockFor(item.medicine_id).unit_price) * (Number(item.quantity) || 0)) }}
+                        </div>
+                    </div>
+                </div>
+                <div v-if="dispenseForm.errors.items" class="text-danger small mb-2">{{ dispenseForm.errors.items }}</div>
+                <button type="button" class="btn btn-sm btn-outline-primary mb-3" @click="addDispenseItem">
+                    <i class="bi bi-plus-lg me-1"></i> Add another medicine
+                </button>
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center rounded bg-light px-3 py-2 fw-semibold border">
+                        <span>Generated invoice total</span>
+                        <span class="text-primary">{{ formatMoney(dispenseTotal) }}</span>
+                    </div>
+                </div>
+                <div class="mb-0">
+                    <label for="dispense-notes-modal" class="form-label">Dispensing notes</label>
+                    <input id="dispense-notes-modal" v-model="dispenseForm.notes" class="form-control" :class="{ 'is-invalid': dispenseForm.errors.notes }" placeholder="Optional verification notes">
+                    <div class="invalid-feedback">{{ dispenseForm.errors.notes }}</div>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="closeDispense">Cancel</button>
+                <button type="submit" form="dispense-prescription-form" class="btn btn-success" :disabled="dispenseForm.processing || dispensableMedicines.length === 0">
+                    <span v-if="dispenseForm.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+                    Confirm dispensing
+                </button>
+            </template>
+        </ClinicalModal>
+
+        <!-- AI Restock Advisor Modal -->
+        <ClinicalModal
+            :show="showAiAdvisorModal"
+            title="AI Demand & Restock Advisor"
+            subtitle="30-day dispensation burn rate, estimated stockout runway & replenishment budget"
+            eyebrow="Pharmacy Intelligence"
+            icon="bi-stars"
+            size="lg"
+            @close="showAiAdvisorModal = false"
+        >
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 rounded-3 bg-light border mb-3">
+                <div>
+                    <div class="small text-muted fw-semibold text-uppercase">Estimated Replenishment Budget (21-day cover)</div>
+                    <div class="h4 fw-bold text-primary mb-0">{{ formatMoney(intelligence?.restockEstimatedValue || 0) }}</div>
+                </div>
+                <span class="ai-pill"><i class="bi bi-stars" /> {{ intelligence?.atRiskCount || 0 }} Priority SKUs</span>
+            </div>
+
+            <div v-if="intelligence?.atRisk?.length" class="table-responsive border rounded-3">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Medicine</th>
+                            <th class="text-end">On hand</th>
+                            <th class="text-end">30d burn</th>
+                            <th class="text-end">Runway</th>
+                            <th class="text-end">Suggested order</th>
+                            <th v-if="canManage" class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="item in intelligence.atRisk" :key="item.id">
+                            <td class="fw-semibold">{{ item.label }}</td>
+                            <td class="text-end">
+                                <span :class="item.stock_quantity === 0 ? 'text-danger fw-bold' : ''">{{ item.stock_quantity }}</span>
+                            </td>
+                            <td class="text-end small text-muted">{{ item.daily_burn }}/day</td>
+                            <td class="text-end">
+                                <span class="badge" :class="item.stock_quantity === 0 ? 'bg-danger' : 'bg-warning text-dark'">
+                                    {{ item.stock_quantity === 0 ? 'Out of stock' : item.days_remaining !== null ? `~${item.days_remaining}d left` : 'Below reorder' }}
+                                </span>
+                            </td>
+                            <td class="text-end fw-semibold text-primary">+{{ item.suggested_order }}</td>
+                            <td v-if="canManage" class="text-end">
+                                <button
+                                    type="button"
+                                    class="btn btn-sm btn-outline-primary"
+                                    @click="showAiAdvisorModal = false; openStock({ id: item.id, name: item.label, stock_quantity: item.stock_quantity })"
+                                >
+                                    Receive
+                                </button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-else class="text-center py-4 text-muted">
+                <i class="bi bi-check-circle fs-3 text-success d-block mb-2" />
+                No stockout risks detected across active medicines.
+            </div>
+
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="showAiAdvisorModal = false">Close</button>
+                <a :href="route('pharmacy.export')" class="btn btn-primary">
+                    <i class="bi bi-download me-1" /> Export inventory CSV
+                </a>
+            </template>
+        </ClinicalModal>
     </AppLayout>
 </template>
 

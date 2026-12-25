@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Admission;
 use App\Models\Hospital;
 use App\Models\Patient;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -28,13 +29,10 @@ class AdmissionController extends Controller
             ->whereHas('patient', fn ($query) => $query->where('hospital_id', $hospital->id))
             ->when($status !== 'all', fn ($query) => $query->where('status', $status))
             ->when($search !== '', function ($query) use ($search) {
-                $like = '%'.$search.'%';
+                $pattern = QuerySearch::pattern($search);
                 $query->where(fn ($sub) => $sub
-                    ->where('reason', 'like', $like)
-                    ->orWhereHas('patient', fn ($patient) => $patient
-                        ->where('first_name', 'like', $like)
-                        ->orWhere('last_name', 'like', $like)
-                        ->orWhere('mrn', 'like', $like)));
+                    ->whereRaw('LOWER(reason) LIKE ?', [$pattern])
+                    ->orWhereHas('patient', fn ($patient) => QuerySearch::whereLike($patient, ['first_name', 'last_name', 'mrn'], $search)));
             })
             ->with([
                 'patient:id,mrn,first_name,last_name,phone',

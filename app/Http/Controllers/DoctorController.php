@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Doctor;
 use App\Models\Hospital;
 use App\Models\User;
+use App\Support\QuerySearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -23,17 +24,20 @@ class DoctorController extends Controller
 {
     public function index(Request $request)
     {
+        $hospitalId = Hospital::default()->id;
         $search = trim((string) $request->query('search', ''));
 
-        $query = Doctor::with('user')->withCount('appointments');
+        $query = Doctor::with('user')
+            ->where(fn ($q) => $q->where('hospital_id', $hospitalId)->orWhereNull('hospital_id'))
+            ->withCount('appointments');
 
         if ($search !== '') {
-            $like = "%{$search}%";
-            $query->where(function ($q) use ($like) {
-                $q->where('first_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('specialization', 'like', $like)
-                    ->orWhereHas('user', fn ($u) => $u->where('email', 'like', $like));
+            $pattern = QuerySearch::pattern($search);
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw('LOWER(first_name) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(last_name) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(specialization) LIKE ?', [$pattern])
+                    ->orWhereHas('user', fn ($u) => $u->whereRaw('LOWER(email) LIKE ?', [$pattern]));
             });
         }
 
@@ -114,6 +118,9 @@ class DoctorController extends Controller
 
     public function edit(Doctor $doctor)
     {
+        $hospitalId = Hospital::default()->id;
+        abort_unless($doctor->hospital_id === null || $doctor->hospital_id === $hospitalId, 404);
+
         return Inertia::render('Doctors/Edit', [
             'doctor' => $doctor->load('user'),
         ]);
@@ -121,6 +128,8 @@ class DoctorController extends Controller
 
     public function update(Request $request, Doctor $doctor)
     {
+        $hospitalId = Hospital::default()->id;
+        abort_unless($doctor->hospital_id === null || $doctor->hospital_id === $hospitalId, 404);
         $validated = $request->validate([
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
@@ -164,6 +173,9 @@ class DoctorController extends Controller
      */
     public function destroy(Request $request, Doctor $doctor)
     {
+        $hospitalId = Hospital::default()->id;
+        abort_unless($doctor->hospital_id === null || $doctor->hospital_id === $hospitalId, 404);
+
         DB::transaction(function () use ($doctor) {
             $doctor->update(['is_active' => false]);
             $doctor->user()->update(['is_active' => false]);

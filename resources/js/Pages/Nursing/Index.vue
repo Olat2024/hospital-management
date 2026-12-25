@@ -1,7 +1,9 @@
 <script setup>
 import { Link, router, useForm } from '@inertiajs/vue3';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import Pagination from '@/Components/Pagination.vue';
+import ClinicalModal from '@/Components/ClinicalModal.vue';
 
 const props = defineProps({
     patients: Object,
@@ -32,13 +34,12 @@ const form = useForm({
     notes: '',
 });
 
-const summaryCards = [
+const summaryCards = computed(() => [
     {
         label: 'Registered patients',
         value: props.summary.patientCount,
         icon: 'bi-people',
         tone: 'nursing-card-blue',
-        // detail: 'In this hospital',
     },
     {
         label: 'Readings today',
@@ -68,7 +69,43 @@ const summaryCards = [
         tone: 'nursing-card-amber',
         detail: 'Emergency support cases',
     },
-];
+]);
+
+const isHighBp = (vital) => Number(vital?.systolic_blood_pressure) >= 140 || Number(vital?.diastolic_blood_pressure) >= 90;
+const isFever = (vital) => Number(vital?.temperature_celsius) >= 38.0;
+const isLowSpo2 = (vital) => vital?.oxygen_saturation && Number(vital.oxygen_saturation) < 94;
+
+const liveVitalsInsight = computed(() => {
+    const alerts = [];
+    const sys = Number(form.systolic_blood_pressure);
+    const dia = Number(form.diastolic_blood_pressure);
+    const temp = Number(form.temperature_celsius);
+    const spo2 = Number(form.oxygen_saturation);
+    const pulse = Number(form.pulse_rate);
+    const w = Number(form.weight_kg);
+    const h = Number(form.height_cm);
+
+    if ((sys && sys >= 140) || (dia && dia >= 90)) {
+        alerts.push(sys >= 160 || dia >= 100 ? 'Severe BP elevation detected' : 'Hypertensive BP range');
+    }
+    if (temp && temp >= 38.0) {
+        alerts.push(`Pyrexia (${temp}°C)`);
+    }
+    if (spo2 && spo2 < 94) {
+        alerts.push(`Low SpO2 (${spo2}%)`);
+    }
+    if (pulse && (pulse > 110 || pulse < 50)) {
+        alerts.push(pulse > 110 ? `Tachycardia (${pulse} bpm)` : `Bradycardia (${pulse} bpm)`);
+    }
+
+    let bmi = null;
+    if (w > 0 && h > 0) {
+        const meters = h / 100;
+        bmi = (w / (meters * meters)).toFixed(1);
+    }
+
+    return { alerts, bmi };
+});
 
 const formatDate = (value) => value
     ? new Date(value).toLocaleString(undefined, {
@@ -211,10 +248,24 @@ watch(
                                         <span v-if="canViewNursing && patient.is_ems_patient" class="badge bg-warning text-dark">EMS</span>
                                     </div>
                                 </td>
-                                <td>{{ bloodPressure(patient.latest_vital_sign) }}</td>
+                                <td>
+                                    <span :class="isHighBp(patient.latest_vital_sign) ? 'badge bg-danger-subtle text-danger fw-semibold' : ''">
+                                        {{ bloodPressure(patient.latest_vital_sign) }}
+                                    </span>
+                                </td>
                                 <td>{{ patient.latest_vital_sign?.pulse_rate ? `${patient.latest_vital_sign.pulse_rate} bpm` : '—' }}</td>
-                                <td>{{ patient.latest_vital_sign?.temperature_celsius ? `${patient.latest_vital_sign.temperature_celsius} °C` : '—' }}</td>
-                                <td>{{ patient.latest_vital_sign?.oxygen_saturation ? `${patient.latest_vital_sign.oxygen_saturation}%` : '—' }}</td>
+                                <td>
+                                    <span v-if="patient.latest_vital_sign?.temperature_celsius" :class="isFever(patient.latest_vital_sign) ? 'badge bg-warning text-dark fw-semibold' : ''">
+                                        {{ patient.latest_vital_sign.temperature_celsius }} °C
+                                    </span>
+                                    <span v-else>—</span>
+                                </td>
+                                <td>
+                                    <span v-if="patient.latest_vital_sign?.oxygen_saturation" :class="isLowSpo2(patient.latest_vital_sign) ? 'badge bg-danger text-white fw-semibold' : ''">
+                                        {{ patient.latest_vital_sign.oxygen_saturation }}%
+                                    </span>
+                                    <span v-else>—</span>
+                                </td>
                                 <td>
                                     <span>{{ formatDate(patient.latest_vital_sign?.recorded_at) }}</span>
                                     <div v-if="patient.latest_vital_sign?.recorder" class="small text-muted">
@@ -248,94 +299,101 @@ watch(
                     </table>
                 </div>
 
-                <div v-if="patients.last_page > 1" class="card-footer bg-white d-flex justify-content-between align-items-center">
-                    <span class="small text-muted">Showing {{ patients.from }}–{{ patients.to }} of {{ patients.total }}</span>
-                    <div class="d-flex gap-2">
-                        <Link v-if="patients.prev_page_url" :href="patients.prev_page_url" class="btn btn-sm btn-outline-secondary">Previous</Link>
-                        <Link v-if="patients.next_page_url" :href="patients.next_page_url" class="btn btn-sm btn-outline-secondary">Next</Link>
-                    </div>
+                <div v-if="patients.last_page > 1" class="card-footer bg-white">
+                    <Pagination :paginator="patients" aria-label="Nursing patients pagination" show-summary />
                 </div>
             </section>
 
-            <div v-if="showVitalsForm && selectedPatient" class="nursing-modal-backdrop" @click.self="closeVitalsForm">
-                <section class="nursing-modal card" role="dialog" aria-modal="true" aria-labelledby="vitals-form-title">
-                    <div class="card-header d-flex align-items-start justify-content-between gap-3">
-                        <div>
-                            <div class="app-page-eyebrow">New observation</div>
-                            <h2 id="vitals-form-title" class="h5 mb-1">Record patient vitals</h2>
-                            <p class="small text-muted mb-0">
-                                {{ selectedPatient.first_name }} {{ selectedPatient.last_name }} · {{ selectedPatient.mrn }}
-                            </p>
+            <ClinicalModal
+                :show="!!(showVitalsForm && selectedPatient)"
+                title="Record patient vitals"
+                :subtitle="selectedPatient ? `${selectedPatient.first_name} ${selectedPatient.last_name} · ${selectedPatient.mrn}` : ''"
+                eyebrow="New observation"
+                icon="bi-heart-pulse"
+                size="lg"
+                @close="closeVitalsForm"
+            >
+                <form id="record-vitals-form" @submit.prevent="submitVitals">
+                    <div
+                        class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 rounded-3 mb-3 border"
+                        :class="liveVitalsInsight.alerts.length ? 'bg-warning-subtle border-warning' : 'bg-light'"
+                    >
+                        <div class="small">
+                            <span class="ai-pill me-2"><i class="bi bi-stars" /> Live Triage</span>
+                            <template v-if="liveVitalsInsight.alerts.length">
+                                <strong class="text-danger">{{ liveVitalsInsight.alerts.join(' · ') }}</strong>
+                            </template>
+                            <template v-else>
+                                <span class="text-muted">Enter measurements to screen vital thresholds &amp; BMI automatically.</span>
+                            </template>
                         </div>
-                        <button type="button" class="btn-close" aria-label="Close" @click="closeVitalsForm"></button>
+                        <span v-if="liveVitalsInsight.bmi" class="badge bg-white text-dark border">
+                            BMI: {{ liveVitalsInsight.bmi }} kg/m²
+                        </span>
                     </div>
-                    <form @submit.prevent="submitVitals">
-                        <div class="card-body">
-                            <p class="small text-muted">Enter the measurements taken. At least one clinical measurement is required.</p>
-                            <div class="row g-3">
-                                <div class="col-6">
-                                    <label for="vitals-systolic" class="form-label">Systolic BP <span class="text-muted">(mmHg)</span></label>
-                                    <input id="vitals-systolic" v-model="form.systolic_blood_pressure" type="number" min="40" max="300" class="form-control" :class="{ 'is-invalid': form.errors.systolic_blood_pressure }">
-                                    <div class="invalid-feedback">{{ form.errors.systolic_blood_pressure }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-diastolic" class="form-label">Diastolic BP <span class="text-muted">(mmHg)</span></label>
-                                    <input id="vitals-diastolic" v-model="form.diastolic_blood_pressure" type="number" min="20" max="200" class="form-control" :class="{ 'is-invalid': form.errors.diastolic_blood_pressure }">
-                                    <div class="invalid-feedback">{{ form.errors.diastolic_blood_pressure }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-pulse" class="form-label">Pulse <span class="text-muted">(bpm)</span></label>
-                                    <input id="vitals-pulse" v-model="form.pulse_rate" type="number" min="20" max="300" class="form-control" :class="{ 'is-invalid': form.errors.pulse_rate }">
-                                    <div class="invalid-feedback">{{ form.errors.pulse_rate }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-respiration" class="form-label">Respiratory rate <span class="text-muted">(per min)</span></label>
-                                    <input id="vitals-respiration" v-model="form.respiratory_rate" type="number" min="4" max="80" class="form-control" :class="{ 'is-invalid': form.errors.respiratory_rate }">
-                                    <div class="invalid-feedback">{{ form.errors.respiratory_rate }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-temperature" class="form-label">Temperature <span class="text-muted">(°C)</span></label>
-                                    <input id="vitals-temperature" v-model="form.temperature_celsius" type="number" min="25" max="45" step="0.1" class="form-control" :class="{ 'is-invalid': form.errors.temperature_celsius }">
-                                    <div class="invalid-feedback">{{ form.errors.temperature_celsius }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-oxygen" class="form-label">Oxygen saturation <span class="text-muted">(%)</span></label>
-                                    <input id="vitals-oxygen" v-model="form.oxygen_saturation" type="number" min="50" max="100" class="form-control" :class="{ 'is-invalid': form.errors.oxygen_saturation }">
-                                    <div class="invalid-feedback">{{ form.errors.oxygen_saturation }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-weight" class="form-label">Weight <span class="text-muted">(kg)</span></label>
-                                    <input id="vitals-weight" v-model="form.weight_kg" type="number" min="0.2" max="500" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.weight_kg }">
-                                    <div class="invalid-feedback">{{ form.errors.weight_kg }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-height" class="form-label">Height <span class="text-muted">(cm)</span></label>
-                                    <input id="vitals-height" v-model="form.height_cm" type="number" min="20" max="250" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.height_cm }">
-                                    <div class="invalid-feedback">{{ form.errors.height_cm }}</div>
-                                </div>
-                                <div class="col-6">
-                                    <label for="vitals-pain" class="form-label">Pain score <span class="text-muted">(0–10)</span></label>
-                                    <input id="vitals-pain" v-model="form.pain_score" type="number" min="0" max="10" class="form-control" :class="{ 'is-invalid': form.errors.pain_score }">
-                                    <div class="invalid-feedback">{{ form.errors.pain_score }}</div>
-                                </div>
-                                <div class="col-12">
-                                    <label for="vitals-notes" class="form-label">Observation notes</label>
-                                    <textarea id="vitals-notes" v-model="form.notes" rows="2" maxlength="2000" class="form-control" :class="{ 'is-invalid': form.errors.notes }"></textarea>
-                                    <div class="invalid-feedback">{{ form.errors.notes }}</div>
-                                </div>
-                            </div>
-                            <div v-if="form.errors.patient_id" class="text-danger small mt-3">{{ form.errors.patient_id }}</div>
+
+                    <div class="row g-3">
+                        <div class="col-6">
+                            <label for="vitals-systolic" class="form-label">Systolic BP <span class="text-muted">(mmHg)</span></label>
+                            <input id="vitals-systolic" v-model="form.systolic_blood_pressure" type="number" min="40" max="300" class="form-control" :class="{ 'is-invalid': form.errors.systolic_blood_pressure }">
+                            <div class="invalid-feedback">{{ form.errors.systolic_blood_pressure }}</div>
                         </div>
-                        <div class="card-footer bg-white d-flex justify-content-end gap-2">
-                            <button type="button" class="btn btn-outline-secondary" @click="closeVitalsForm">Cancel</button>
-                            <button type="submit" class="btn btn-primary" :disabled="form.processing">
-                                <span v-if="form.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
-                                Save readings
-                            </button>
+                        <div class="col-6">
+                            <label for="vitals-diastolic" class="form-label">Diastolic BP <span class="text-muted">(mmHg)</span></label>
+                            <input id="vitals-diastolic" v-model="form.diastolic_blood_pressure" type="number" min="20" max="200" class="form-control" :class="{ 'is-invalid': form.errors.diastolic_blood_pressure }">
+                            <div class="invalid-feedback">{{ form.errors.diastolic_blood_pressure }}</div>
                         </div>
-                    </form>
-                </section>
-            </div>
+                        <div class="col-6">
+                            <label for="vitals-pulse" class="form-label">Pulse <span class="text-muted">(bpm)</span></label>
+                            <input id="vitals-pulse" v-model="form.pulse_rate" type="number" min="20" max="300" class="form-control" :class="{ 'is-invalid': form.errors.pulse_rate }">
+                            <div class="invalid-feedback">{{ form.errors.pulse_rate }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-respiration" class="form-label">Respiratory rate <span class="text-muted">(per min)</span></label>
+                            <input id="vitals-respiration" v-model="form.respiratory_rate" type="number" min="4" max="80" class="form-control" :class="{ 'is-invalid': form.errors.respiratory_rate }">
+                            <div class="invalid-feedback">{{ form.errors.respiratory_rate }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-temperature" class="form-label">Temperature <span class="text-muted">(°C)</span></label>
+                            <input id="vitals-temperature" v-model="form.temperature_celsius" type="number" min="25" max="45" step="0.1" class="form-control" :class="{ 'is-invalid': form.errors.temperature_celsius }">
+                            <div class="invalid-feedback">{{ form.errors.temperature_celsius }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-oxygen" class="form-label">Oxygen saturation <span class="text-muted">(%)</span></label>
+                            <input id="vitals-oxygen" v-model="form.oxygen_saturation" type="number" min="50" max="100" class="form-control" :class="{ 'is-invalid': form.errors.oxygen_saturation }">
+                            <div class="invalid-feedback">{{ form.errors.oxygen_saturation }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-weight" class="form-label">Weight <span class="text-muted">(kg)</span></label>
+                            <input id="vitals-weight" v-model="form.weight_kg" type="number" min="0.2" max="500" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.weight_kg }">
+                            <div class="invalid-feedback">{{ form.errors.weight_kg }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-height" class="form-label">Height <span class="text-muted">(cm)</span></label>
+                            <input id="vitals-height" v-model="form.height_cm" type="number" min="20" max="250" step="0.01" class="form-control" :class="{ 'is-invalid': form.errors.height_cm }">
+                            <div class="invalid-feedback">{{ form.errors.height_cm }}</div>
+                        </div>
+                        <div class="col-6">
+                            <label for="vitals-pain" class="form-label">Pain score <span class="text-muted">(0–10)</span></label>
+                            <input id="vitals-pain" v-model="form.pain_score" type="number" min="0" max="10" class="form-control" :class="{ 'is-invalid': form.errors.pain_score }">
+                            <div class="invalid-feedback">{{ form.errors.pain_score }}</div>
+                        </div>
+                        <div class="col-12">
+                            <label for="vitals-notes" class="form-label">Observation notes</label>
+                            <textarea id="vitals-notes" v-model="form.notes" rows="2" maxlength="2000" class="form-control" :class="{ 'is-invalid': form.errors.notes }"></textarea>
+                            <div class="invalid-feedback">{{ form.errors.notes }}</div>
+                        </div>
+                    </div>
+                    <div v-if="form.errors.patient_id" class="text-danger small mt-3">{{ form.errors.patient_id }}</div>
+                </form>
+                <template #footer>
+                    <button type="button" class="btn btn-outline-secondary" @click="closeVitalsForm">Cancel</button>
+                    <button type="submit" form="record-vitals-form" class="btn btn-primary" :disabled="form.processing">
+                        <span v-if="form.processing" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                        Save readings
+                    </button>
+                </template>
+            </ClinicalModal>
         </div>
     </AppLayout>
 </template>

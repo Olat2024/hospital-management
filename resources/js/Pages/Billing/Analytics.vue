@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { router, Link } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import Pagination from '@/Components/Pagination.vue';
 
 const props = defineProps({
     filters: Object,
@@ -12,6 +13,7 @@ const props = defineProps({
     daily: Array,
     invoiceStatuses: Array,
     payments: Object,
+    insights: { type: Array, default: () => [] },
 });
 
 const currencyFormat = new Intl.NumberFormat(undefined, {
@@ -116,15 +118,20 @@ const titleCase = (value) => value.charAt(0).toUpperCase() + value.slice(1);
 <template>
     <AppLayout>
         <div class="analytics-page">
-            <header class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-                <div>
-                    <div class="analytics-eyebrow">Revenue overview</div>
-                    <h1 class="analytics-title mb-1">Payment analytics</h1>
-                    <p class="text-muted mb-0">Monitor collections, payment channels, and invoice performance.</p>
+            <header class="app-page-header">
+                <div class="app-page-header-content">
+                    <div class="app-page-eyebrow">Revenue overview</div>
+                    <h1 class="app-page-title">Payment analytics</h1>
+                    <p class="app-page-description">Monitor collections, payment channels, and invoice performance.</p>
                 </div>
-                <Link :href="route('billing.index')" class="btn btn-outline-primary analytics-back">
-                    <i class="bi bi-arrow-left me-1"></i> Back to invoices
-                </Link>
+                <div class="app-page-header-actions">
+                    <a :href="route('reports.payments.export', { from: filters.from, to: filters.to })" class="btn btn-outline-secondary">
+                        <i class="bi bi-download me-1"></i> Export CSV
+                    </a>
+                    <Link :href="route('billing.index')" class="btn btn-outline-primary analytics-back">
+                        <i class="bi bi-arrow-left me-1"></i> Back to invoices
+                    </Link>
+                </div>
             </header>
 
             <section class="analytics-filter card border-0 mb-4">
@@ -152,6 +159,23 @@ const titleCase = (value) => value.charAt(0).toUpperCase() + value.slice(1);
                         </button>
                     </div>
                 </form>
+            </section>
+
+            <section v-if="insights.length" class="card ai-command-card mb-4" aria-label="AI revenue insights">
+                <div class="card-body py-3 px-4">
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <span class="ai-pill"><i class="bi bi-stars" /> AI Revenue Brief</span>
+                        <span class="small text-muted fw-semibold">Automated collections &amp; channel signals</span>
+                    </div>
+                    <div class="row g-3">
+                        <div v-for="(item, idx) in insights" :key="idx" class="col-md-4">
+                            <div class="ai-insight-item h-100" :class="`ai-insight-${item.tone === 'success' ? 'positive' : item.tone}`">
+                                <div class="fw-bold small text-dark mb-1">{{ item.title }}</div>
+                                <div class="small text-muted">{{ item.text }}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section class="row g-3 mb-4" aria-label="Payment summary">
@@ -422,12 +446,8 @@ const titleCase = (value) => value.charAt(0).toUpperCase() + value.slice(1);
                         </tbody>
                     </table>
                 </div>
-                <div v-if="payments.last_page > 1" class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <span class="small text-muted">Showing {{ payments.from }}–{{ payments.to }} of {{ payments.total }}</span>
-                    <div class="d-flex gap-2">
-                        <Link v-if="payments.prev_page_url" :href="payments.prev_page_url" class="btn btn-sm btn-outline-secondary">Previous</Link>
-                        <Link v-if="payments.next_page_url" :href="payments.next_page_url" class="btn btn-sm btn-outline-secondary">Next</Link>
-                    </div>
+                <div v-if="payments.last_page > 1" class="card-footer bg-white">
+                    <Pagination :paginator="payments" aria-label="Payment history pagination" show-summary />
                 </div>
             </section>
         </div>

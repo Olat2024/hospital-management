@@ -6,11 +6,12 @@ import PatientSearchSelect from '@/Components/PatientSearchSelect.vue';
 
 const props = defineProps({
     patients: Array,
+    selectedPatientId: { type: [Number, String], default: '' },
     currency: String,
 });
 
 const form = useForm({
-    patient_id: '',
+    patient_id: props.selectedPatientId || '',
     issued_at: new Date().toISOString().slice(0, 10),
     due_at: '',
     discount: '0.00',

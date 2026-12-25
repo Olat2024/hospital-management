@@ -44,7 +44,6 @@ class PermissionSeeder extends Seeder
             'family-cards.manage',
             'antenatal.view', 'antenatal.manage',
             'appointments.view', 'appointments.create',
-            'medical-records.view',
             'admissions.view', 'admissions.manage',
             'billing.view', 'billing.create', 'billing.manage',
             'hospital.view',

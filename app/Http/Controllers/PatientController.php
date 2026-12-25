@@ -4,12 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Hospital;
 use App\Models\Patient;
+use App\Services\HospitalIntelligenceService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PatientController extends Controller
 {
@@ -96,6 +98,50 @@ class PatientController extends Controller
             ->get(['id', 'mrn', 'first_name', 'last_name', 'dob', 'phone', 'address']);
 
         return response()->json($patients);
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        $hospitalId = Hospital::default()->id;
+        $search = trim((string) $request->query('search', ''));
+        $gender = $request->query('gender');
+
+        $patients = Patient::query()
+            ->where('hospital_id', $hospitalId)
+            ->when($search !== '', function ($q) use ($search) {
+                $like = '%'.mb_strtolower($search, 'UTF-8').'%';
+                $q->where(fn ($sub) => $sub
+                    ->whereRaw('LOWER(mrn) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(first_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(last_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(phone) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$like]));
+            })
+            ->when(in_array($gender, ['Male', 'Female', 'Other'], true), fn ($q) => $q->where('gender', $gender))
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get();
+
+        return response()->streamDownload(function () use ($patients) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['MRN', 'First Name', 'Last Name', 'Gender', 'DOB', 'Blood Group', 'Phone', 'Email', 'Address', 'EMS', 'Pregnancy Status']);
+            foreach ($patients as $patient) {
+                fputcsv($out, [
+                    $patient->mrn,
+                    $patient->first_name,
+                    $patient->last_name,
+                    $patient->gender,
+                    $patient->dob?->toDateString(),
+                    $patient->blood_group,
+                    $patient->phone,
+                    $patient->email,
+                    $patient->address,
+                    $patient->is_ems_patient ? 'Yes' : 'No',
+                    $patient->pregnancy_status,
+                ]);
+            }
+            fclose($out);
+        }, 'patients-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     public function create()
@@ -290,7 +336,7 @@ class PatientController extends Controller
             ->with('success', 'Patient record restored successfully.');
     }
 
-    public function show(Request $request, Patient $patient)
+    public function show(Request $request, Patient $patient, HospitalIntelligenceService $intelligence)
     {
         $hospital = Hospital::default();
         abort_unless($patient->hospital_id === $hospital->id, 404);
@@ -299,6 +345,7 @@ class PatientController extends Controller
         $canViewMedicalRecords = $request->user()->can('medical-records.view');
         $canViewVitals = $request->user()->can('nursing.view') || $request->user()->can('nursing.vitals.view');
         $canViewAnc = $request->user()->can('antenatal.view');
+        $canViewBilling = $request->user()->can('billing.view');
         $relations = [];
 
         if ($canViewAppointments) {
@@ -328,29 +375,38 @@ class PatientController extends Controller
         if ($canViewAnc) {
             $relations['antenatalCards'] = fn ($query) => $query->orderByDesc('booking_date');
         }
+        if ($canViewBilling) {
+            $relations['invoices'] = fn ($query) => $query->orderByDesc('issued_at')->orderByDesc('id');
+        }
 
         $patient->load($relations);
+
+        $canFlags = [
+            'viewAppointments' => $canViewAppointments,
+            'viewMedicalRecords' => $canViewMedicalRecords,
+            'viewVitals' => $canViewVitals,
+            'nursingStation' => $request->user()->can('nursing.view'),
+            'viewAnc' => $canViewAnc,
+            'manageAnc' => $request->user()->can('antenatal.manage'),
+            'viewBilling' => $canViewBilling,
+            'createBilling' => $request->user()->can('billing.create'),
+            'managePatient' => $request->user()->can('patients.manage'),
+            'manageVitals' => $request->user()->can('nursing.manage') || $request->user()->can('nursing.vitals.manage'),
+            'addNote' => $request->user()->can('medical-records.create'),
+            'addReferral' => $request->user()->can('referrals.create'),
+            'manageFamilyCard' => $request->user()->can('family-cards.manage'),
+            'viewAdmissions' => $request->user()->can('admissions.view'),
+            'manageAdmissions' => $request->user()->can('admissions.manage'),
+            'bookAppointment' => $request->user()->can('appointments.create'),
+        ];
 
         return Inertia::render('Patients/Show', [
             'patient' => $patient,
             'hospitalTimezone' => $hospital->timezone ?: config('app.timezone'),
+            'currency' => $hospital->currency ?: 'USD',
             'hasClinicalHistory' => $patient->hasClinicalHistory(),
-            'can' => [
-                'viewAppointments' => $canViewAppointments,
-                'viewMedicalRecords' => $canViewMedicalRecords,
-                'viewVitals' => $canViewVitals,
-                'nursingStation' => $request->user()->can('nursing.view'),
-                'viewAnc' => $canViewAnc,
-                'manageAnc' => $request->user()->can('antenatal.manage'),
-                'managePatient' => $request->user()->can('patients.manage'),
-                'manageVitals' => $request->user()->can('nursing.manage') || $request->user()->can('nursing.vitals.manage'),
-                'addNote' => $request->user()->can('medical-records.create'),
-                'addReferral' => $request->user()->can('referrals.create'),
-                'manageFamilyCard' => $request->user()->can('family-cards.manage'),
-                'viewAdmissions' => $request->user()->can('admissions.view'),
-                'manageAdmissions' => $request->user()->can('admissions.manage'),
-                'bookAppointment' => $request->user()->can('appointments.create'),
-            ],
+            'can' => $canFlags,
+            'clinicalInsight' => $intelligence->patientClinicalSummary($patient, $canFlags),
         ]);
     }
 

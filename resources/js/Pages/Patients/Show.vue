@@ -3,16 +3,53 @@
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ClinicalModal from '@/Components/ClinicalModal.vue';
+import AnalyticsChart from '@/Components/AnalyticsChart.vue';
 import { confirmAction } from '@/Composables/useSweetAlert';
 
 const page = usePage();
 const props = defineProps({
     patient: Object,
     hospitalTimezone: { type: String, required: true },
+    currency: { type: String, default: 'USD' },
     hasClinicalHistory: Boolean,
-    can: Object
+    can: Object,
+    clinicalInsight: {
+        type: Object,
+        default: () => ({ riskLevel: 'low', riskScore: 12, bmi: null, signals: [], vitalTrend: [] }),
+    },
 });
 const flash = computed(() => page.props.flash || {});
+const activeTab = ref('all');
+const showAiModal = ref(false);
+
+const vitalChartItems = computed(() => (props.clinicalInsight?.vitalTrend || []).map((pt) => ({
+    label: pt.label,
+    primary: Number(pt.systolic || 0),
+    secondary: Number(pt.pulse || 0),
+})).filter((pt) => pt.primary > 0 || pt.secondary > 0));
+
+const riskBadgeClass = computed(() => ({
+    high: 'bg-danger',
+    moderate: 'bg-warning text-dark',
+    low: 'bg-success',
+}[props.clinicalInsight?.riskLevel] || 'bg-secondary'));
+
+const money = (amount) => new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: props.currency || 'USD',
+    maximumFractionDigits: 2,
+}).format(Number(amount || 0));
+
+const outstandingBalance = computed(() =>
+    (props.patient.invoices || [])
+        .filter((inv) => inv.status === 'unpaid' || inv.status === 'partial')
+        .reduce((sum, inv) => sum + Number(inv.balance || 0), 0),
+);
+
+const isAbnormalBp = (vital) => Number(vital?.systolic_blood_pressure) >= 140 || Number(vital?.diastolic_blood_pressure) >= 90;
+const isFever = (vital) => Number(vital?.temperature_celsius) >= 38.0;
+const isLowSpo2 = (vital) => vital?.oxygen_saturation && Number(vital.oxygen_saturation) < 94;
 
 const archivePatient = async () => {
     const hasHistory = props.hasClinicalHistory;
@@ -192,9 +229,12 @@ const printPage = () => window.print();
                             <p class="mb-0" v-if="patient.pregnancy_notes">{{ patient.pregnancy_notes }}</p>
                         </div>
 
-                        <div class="d-grid gap-2 mt-4" v-if="can.bookAppointment">
-                            <Link :href="route('appointments.create')" class="btn btn-primary btn-sm">
+                        <div class="d-grid gap-2 mt-4 no-print">
+                            <Link v-if="can.bookAppointment" :href="route('appointments.create', { patient_id: patient.id })" class="btn btn-primary btn-sm">
                                 <i class="bi bi-calendar-plus me-1"></i> Schedule Appointment
+                            </Link>
+                            <Link v-if="can.createBilling" :href="route('billing.create', { patient_id: patient.id })" class="btn btn-outline-success btn-sm">
+                                <i class="bi bi-receipt me-1"></i> Create Invoice
                             </Link>
                         </div>
                         <div v-if="can.managePatient" class="d-grid gap-2 mt-3">
@@ -301,7 +341,58 @@ const printPage = () => window.print();
             </div>
 
             <div class="col-md-8">
-                <div v-if="can.viewAdmissions" class="card clinical-panel mb-4">
+                <!-- AI Clinical Summary Card -->
+                <section v-if="clinicalInsight" class="card ai-command-card mb-4 no-print" aria-label="AI clinical snapshot">
+                    <div class="card-body py-3 px-4">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="ai-pill"><i class="bi bi-stars" /> AI Clinical Brief</span>
+                                <span class="badge text-capitalize" :class="riskBadgeClass">
+                                    {{ clinicalInsight.riskLevel }} acuity ({{ clinicalInsight.riskScore }}/100)
+                                </span>
+                                <span v-if="clinicalInsight.bmi" class="badge bg-light text-dark border">
+                                    BMI {{ clinicalInsight.bmi }}
+                                </span>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @click="showAiModal = true">
+                                <i class="bi bi-graph-up me-1" /> Full clinical insights
+                            </button>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <span
+                                v-for="(signal, idx) in (clinicalInsight.signals || []).slice(0, 3)"
+                                :key="idx"
+                                class="badge border fw-normal text-wrap text-start py-1 px-2"
+                                :class="signal.tone === 'danger' ? 'bg-danger-subtle text-danger border-danger-subtle' : signal.tone === 'warning' ? 'bg-warning-subtle text-dark border-warning-subtle' : signal.tone === 'success' ? 'bg-success-subtle text-success border-success-subtle' : 'bg-white text-dark'"
+                            >
+                                <strong>{{ signal.label }}:</strong> {{ signal.detail }}
+                            </span>
+                        </div>
+                    </div>
+                </section>
+
+                <div class="chart-tab-bar mb-4 no-print" role="tablist" aria-label="Patient chart sections">
+                    <button type="button" class="chart-tab-btn" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">
+                        All sections
+                    </button>
+                    <button v-if="can.viewVitals" type="button" class="chart-tab-btn" :class="{ active: activeTab === 'vitals' }" @click="activeTab = 'vitals'">
+                        Vitals ({{ (patient.vital_signs || []).length }})
+                    </button>
+                    <button v-if="can.viewMedicalRecords" type="button" class="chart-tab-btn" :class="{ active: activeTab === 'notes' }" @click="activeTab = 'notes'">
+                        Clinical notes ({{ (patient.medical_records || []).length }})
+                    </button>
+                    <button v-if="can.viewAppointments" type="button" class="chart-tab-btn" :class="{ active: activeTab === 'appointments' }" @click="activeTab = 'appointments'">
+                        Appointments ({{ (patient.appointments || []).length }})
+                    </button>
+                    <button v-if="can.viewAdmissions" type="button" class="chart-tab-btn" :class="{ active: activeTab === 'admissions' }" @click="activeTab = 'admissions'">
+                        Admissions ({{ (patient.admissions || []).length }})
+                    </button>
+                    <button v-if="can.viewBilling" type="button" class="chart-tab-btn" :class="{ active: activeTab === 'billing' }" @click="activeTab = 'billing'">
+                        Billing ({{ (patient.invoices || []).length }})
+                    </button>
+                </div>
+
+                <div v-if="can.viewAdmissions && (activeTab === 'all' || activeTab === 'admissions')" class="card clinical-panel mb-4">
                     <div class="card-header">
                         <h2>Inpatient / admissions</h2>
                         <span class="badge bg-light text-dark border">{{ (patient.admissions || []).length }}</span>
@@ -353,7 +444,7 @@ const printPage = () => window.print();
                     </div>
                 </div>
 
-                <div v-if="can.viewVitals" class="card clinical-panel mb-4">
+                <div v-if="can.viewVitals && (activeTab === 'all' || activeTab === 'vitals')" class="card clinical-panel mb-4">
                     <div class="card-header">
                         <h2>
                             Vital signs
@@ -389,14 +480,26 @@ const printPage = () => window.print();
                                     <td>{{ new Date(vital.recorded_at).toLocaleString() }}</td>
                                     <td>
                                         <template v-if="vital.systolic_blood_pressure || vital.diastolic_blood_pressure">
-                                            {{ vital.systolic_blood_pressure || '—' }}/{{ vital.diastolic_blood_pressure || '—' }} mmHg
+                                            <span :class="isAbnormalBp(vital) ? 'badge bg-danger-subtle text-danger fw-semibold' : ''">
+                                                {{ vital.systolic_blood_pressure || '—' }}/{{ vital.diastolic_blood_pressure || '—' }} mmHg
+                                            </span>
                                         </template>
                                         <span v-else class="text-muted">—</span>
                                     </td>
                                     <td>{{ vital.pulse_rate ? `${vital.pulse_rate} bpm` : '—' }}</td>
                                     <td>{{ vital.respiratory_rate ? `${vital.respiratory_rate}/min` : '—' }}</td>
-                                    <td>{{ vital.temperature_celsius ? `${vital.temperature_celsius} °C` : '—' }}</td>
-                                    <td>{{ vital.oxygen_saturation ? `${vital.oxygen_saturation}%` : '—' }}</td>
+                                    <td>
+                                        <span v-if="vital.temperature_celsius" :class="isFever(vital) ? 'badge bg-warning text-dark fw-semibold' : ''">
+                                            {{ vital.temperature_celsius }} °C
+                                        </span>
+                                        <span v-else class="text-muted">—</span>
+                                    </td>
+                                    <td>
+                                        <span v-if="vital.oxygen_saturation" :class="isLowSpo2(vital) ? 'badge bg-danger text-white fw-semibold' : ''">
+                                            {{ vital.oxygen_saturation }}%
+                                        </span>
+                                        <span v-else class="text-muted">—</span>
+                                    </td>
                                     <td>{{ vital.weight_kg ? `${vital.weight_kg} kg` : '—' }}</td>
                                     <td>{{ vital.height_cm ? `${vital.height_cm} cm` : '—' }}</td>
                                     <td>{{ vital.pain_score ?? '—' }}</td>
@@ -411,7 +514,7 @@ const printPage = () => window.print();
                     </div>
                 </div>
 
-                <div v-if="can.viewAppointments" class="card clinical-panel mb-4">
+                <div v-if="can.viewAppointments && (activeTab === 'all' || activeTab === 'appointments')" class="card clinical-panel mb-4">
                     <div class="card-header">
                         <h2>Appointment history</h2>
                     </div>
@@ -455,7 +558,54 @@ const printPage = () => window.print();
                     </div>
                 </div>
 
-                <div v-if="can.viewMedicalRecords" class="card clinical-panel">
+                <div v-if="can.viewBilling && (activeTab === 'all' || activeTab === 'billing')" class="card clinical-panel mb-4">
+                    <div class="card-header">
+                        <h2>
+                            Billing &amp; Invoices
+                            <span v-if="outstandingBalance > 0" class="badge bg-warning text-dark ms-2">
+                                Due: {{ money(outstandingBalance) }}
+                            </span>
+                        </h2>
+                        <Link v-if="can.createBilling" :href="route('billing.create', { patient_id: patient.id })" class="btn btn-sm btn-outline-primary no-print">
+                            <i class="bi bi-plus-lg me-1"></i> New invoice
+                        </Link>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Invoice</th>
+                                    <th>Issued</th>
+                                    <th>Status</th>
+                                    <th class="text-end">Total</th>
+                                    <th class="text-end">Balance</th>
+                                    <th class="text-end no-print"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="invoice in patient.invoices" :key="invoice.id">
+                                    <td><code>{{ invoice.invoice_number }}</code></td>
+                                    <td>{{ invoice.issued_at }}</td>
+                                    <td>
+                                        <span class="badge text-capitalize" :class="invoice.status === 'paid' ? 'bg-success' : invoice.status === 'partial' ? 'bg-info text-dark' : invoice.status === 'void' ? 'bg-secondary' : 'bg-warning text-dark'">
+                                            {{ invoice.status }}
+                                        </span>
+                                    </td>
+                                    <td class="text-end">{{ money(invoice.total) }}</td>
+                                    <td class="text-end fw-semibold">{{ money(invoice.balance) }}</td>
+                                    <td class="text-end no-print">
+                                        <Link :href="route('billing.show', invoice.id)" class="btn btn-sm btn-outline-secondary">Open</Link>
+                                    </td>
+                                </tr>
+                                <tr v-if="!(patient.invoices || []).length">
+                                    <td colspan="6" class="text-center py-4 text-muted">No invoices recorded for this patient.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div v-if="can.viewMedicalRecords && (activeTab === 'all' || activeTab === 'notes')" class="card clinical-panel">
                     <div class="card-header">
                         <h2>
                             Clinical Notes
@@ -588,6 +738,64 @@ const printPage = () => window.print();
                 </div>
             </div>
         </div>
+
+        <!-- AI Clinical Insight Modal -->
+        <ClinicalModal
+            :show="showAiModal"
+            :title="`AI Clinical Brief: ${patient.first_name} ${patient.last_name}`"
+            :subtitle="`MRN ${patient.mrn} · Automated vital screening, acuity & continuity flags`"
+            eyebrow="Patient Intelligence"
+            icon="bi-stars"
+            size="lg"
+            @close="showAiModal = false"
+        >
+            <div class="d-flex flex-column gap-3">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 rounded-3 bg-light border">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge text-capitalize" :class="riskBadgeClass">
+                            {{ clinicalInsight.riskLevel }} acuity
+                        </span>
+                        <span class="fw-semibold">Clinical Risk Index: {{ clinicalInsight.riskScore }}/100</span>
+                    </div>
+                    <span v-if="clinicalInsight.bmi" class="small fw-semibold text-muted">
+                        Calculated BMI: <strong class="text-dark">{{ clinicalInsight.bmi }} kg/m²</strong>
+                    </span>
+                </div>
+
+                <div>
+                    <h3 class="h6 fw-bold mb-2">Detected Clinical &amp; Operational Signals</h3>
+                    <div class="d-flex flex-column gap-2">
+                        <div
+                            v-for="(signal, idx) in clinicalInsight.signals"
+                            :key="idx"
+                            class="ai-insight-item"
+                            :class="`ai-insight-${signal.tone === 'danger' ? 'critical' : signal.tone === 'success' ? 'positive' : signal.tone}`"
+                        >
+                            <div class="fw-bold small text-dark">{{ signal.label }}</div>
+                            <div class="small text-muted">{{ signal.detail }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="vitalChartItems.length" class="p-3 rounded-3 border bg-white">
+                    <h3 class="h6 fw-bold mb-2">Recent Vitals Trend (Systolic BP &amp; Pulse)</h3>
+                    <AnalyticsChart
+                        :items="vitalChartItems"
+                        primary-label="Systolic BP (mmHg)"
+                        secondary-label="Pulse (bpm)"
+                        :format-primary="(v) => `${v} mmHg`"
+                        :format-secondary="(v) => `${v} bpm`"
+                        :height="185"
+                    />
+                </div>
+            </div>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="showAiModal = false">Close</button>
+                <Link v-if="can.bookAppointment" :href="route('appointments.create', { patient_id: patient.id })" class="btn btn-primary">
+                    <i class="bi bi-calendar-plus me-1" /> Schedule follow-up
+                </Link>
+            </template>
+        </ClinicalModal>
         </div>
     </AppLayout>
 </template>

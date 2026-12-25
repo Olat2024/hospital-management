@@ -3,13 +3,14 @@ import { Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PatientSearchSelect from '@/Components/PatientSearchSelect.vue';
 
-defineProps({
+const props = defineProps({
     patients: Array,
+    selectedPatientId: { type: [Number, String], default: '' },
     doctors: Array
 });
 
 const form = useForm({
-    patient_id: '',
+    patient_id: props.selectedPatientId || '',
     doctor_id: '',
     appointment_date: '',
     appointment_time: '',

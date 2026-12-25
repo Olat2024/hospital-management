@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Payment;
 use App\Models\User;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,11 +25,11 @@ class StaffController extends Controller
             ->withExists(['paymentsRecorded', 'pharmacyDispensationsRecorded', 'pharmacyStockMovementsRecorded'])
             ->withExists('doctorProfile')
             ->when($search !== '', function ($query) use ($search) {
-                $like = '%'.$search.'%';
+                $pattern = QuerySearch::pattern($search);
                 $query->where(fn ($query) => $query
-                    ->where('name', 'like', $like)
-                    ->orWhere('email', 'like', $like)
-                    ->orWhereHas('roles', fn ($roles) => $roles->where('name', 'like', $like)));
+                    ->whereRaw('LOWER(name) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$pattern])
+                    ->orWhereHas('roles', fn ($roles) => $roles->whereRaw('LOWER(name) LIKE ?', [$pattern])));
             })
             ->orderBy('name')
             ->paginate(12)

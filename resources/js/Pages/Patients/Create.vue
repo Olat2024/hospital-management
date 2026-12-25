@@ -1,25 +1,10 @@
 <script setup>
-import { Link, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { Link } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 
-const props = defineProps({
+defineProps({
     can: Object,
 });
-
-const selection = ref('');
-
-const openRegistration = () => {
-    const destinations = {
-        individual: route('patients.create.individual'),
-        family: route('family-cards.create'),
-        anc: route('antenatal.create'),
-    };
-
-    if (destinations[selection.value]) {
-        router.visit(destinations[selection.value]);
-    }
-};
 </script>
 
 <template>
@@ -29,48 +14,62 @@ const openRegistration = () => {
                 <div>
                     <div class="clinical-eyebrow">Patient directory</div>
                     <h1 class="clinical-page-title">New registration</h1>
-                    <p class="clinical-page-subtitle">Choose the type of record to create.</p>
+                    <p class="clinical-page-subtitle">Choose the clinical or household record you want to register.</p>
                 </div>
                 <Link :href="route('patients.index')" class="btn btn-outline-secondary">
                     <i class="bi bi-arrow-left me-1"></i> Back to patients
                 </Link>
             </header>
 
-            <div class="row justify-content-center">
-                <div class="col-lg-7">
-                    <section class="card clinical-form-card">
-                        <div class="card-header">
-                            <h2 class="h5 mb-0"><i class="bi bi-ui-checks-grid me-2"></i>Choose a registration</h2>
-                        </div>
-                        <div class="card-body">
-                            <label for="registration-type" class="form-label">Registration type</label>
-                            <select
-                                id="registration-type"
-                                v-model="selection"
-                                class="form-select form-select-lg"
-                                @change="openRegistration"
-                            >
-                                <option value="" disabled>Select a form...</option>
-                                <option value="individual">Individual patient</option>
-                                <option v-if="can.manageFamilyCards" value="family">Family card</option>
-                                <option v-if="can.manageAnc" value="anc">ANC (Ante-Natal Card)</option>
-                            </select>
-                            <p class="form-text mt-3 mb-0">
-                                Each form opens separately. Register a patient before creating an ANC card for them.
+            <div class="row g-4">
+                <div class="col-md-4">
+                    <div class="card clinical-panel h-100">
+                        <div class="card-body p-4 d-flex flex-column">
+                            <div class="kpi-tile-icon mb-3" style="background: #eaf3ff; color: #2878d0; width: 48px; height: 48px; font-size: 1.3rem;">
+                                <i class="bi bi-person-plus" />
+                            </div>
+                            <h2 class="h5 fw-bold mb-2">Individual patient</h2>
+                            <p class="text-muted small flex-grow-1">
+                                Register a new patient with demographics, contact info, allergies, insurance, and optional family card link.
                             </p>
+                            <Link :href="route('patients.create.individual')" class="btn btn-primary w-100 mt-2">
+                                Register patient <i class="bi bi-arrow-right ms-1" />
+                            </Link>
                         </div>
-                    </section>
+                    </div>
+                </div>
 
-                    <div class="d-flex flex-wrap gap-2 mt-3">
-                        <Link :href="route('patients.create.individual')" class="btn btn-outline-primary">
-                            Individual patient
-                        </Link>
-                        <Link v-if="can.manageFamilyCards" :href="route('family-cards.create')" class="btn btn-outline-primary">
-                            Family card
-                        </Link>
-                        <Link v-if="can.manageAnc" :href="route('antenatal.create')" class="btn btn-outline-primary">
-                            ANC card
-                        </Link>
+                <div v-if="can.manageFamilyCards" class="col-md-4">
+                    <div class="card clinical-panel h-100">
+                        <div class="card-body p-4 d-flex flex-column">
+                            <div class="kpi-tile-icon mb-3" style="background: #e6f6f5; color: #168b89; width: 48px; height: 48px; font-size: 1.3rem;">
+                                <i class="bi bi-house-heart" />
+                            </div>
+                            <h2 class="h5 fw-bold mb-2">Family card</h2>
+                            <p class="text-muted small flex-grow-1">
+                                Create a shared household card number first, then attach family members during individual registration.
+                            </p>
+                            <Link :href="route('family-cards.create')" class="btn btn-outline-primary w-100 mt-2">
+                                Create family card <i class="bi bi-arrow-right ms-1" />
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="can.manageAnc" class="col-md-4">
+                    <div class="card clinical-panel h-100">
+                        <div class="card-body p-4 d-flex flex-column">
+                            <div class="kpi-tile-icon mb-3" style="background: #fdeef2; color: #d14d72; width: 48px; height: 48px; font-size: 1.3rem;">
+                                <i class="bi bi-person-vcard" />
+                            </div>
+                            <h2 class="h5 fw-bold mb-2">ANC (Ante-Natal Card)</h2>
+                            <p class="text-muted small flex-grow-1">
+                                Start a maternal care booking card, obstetric history, LMP/EDD tracking, and initial antenatal visit notes.
+                            </p>
+                            <Link :href="route('antenatal.create')" class="btn btn-outline-primary w-100 mt-2">
+                                Start ANC card <i class="bi bi-arrow-right ms-1" />
+                            </Link>
+                        </div>
                     </div>
                 </div>
             </div>

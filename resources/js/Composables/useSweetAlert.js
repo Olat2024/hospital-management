@@ -1,5 +1,15 @@
 import Swal from 'sweetalert2';
 
+const brandPrimary = () => {
+    if (typeof window === 'undefined') {
+        return '#0f766e';
+    }
+
+    return getComputedStyle(document.documentElement)
+        .getPropertyValue('--brand-primary')
+        .trim() || '#0f766e';
+};
+
 export const confirmAction = ({
     title,
     text,
@@ -12,10 +22,18 @@ export const confirmAction = ({
     showCancelButton: true,
     confirmButtonText,
     cancelButtonText: 'Cancel',
-    confirmButtonColor: '#176b87',
-    cancelButtonColor: '#6c757d',
+    confirmButtonColor: brandPrimary(),
+    cancelButtonColor: '#64748b',
     reverseButtons: true,
     focusCancel: true,
+    backdrop: 'rgba(15, 23, 42, 0.5)',
+    customClass: {
+        popup: 'clinical-swal-popup',
+        title: 'clinical-swal-title',
+        htmlContainer: 'clinical-swal-html',
+        confirmButton: 'clinical-swal-confirm',
+        cancelButton: 'clinical-swal-cancel',
+    },
 }).then((result) => result.isConfirmed);
 
 export const showToast = (title, icon = 'success') => Swal.fire({
@@ -24,6 +42,9 @@ export const showToast = (title, icon = 'success') => Swal.fire({
     icon,
     title,
     showConfirmButton: false,
-    timer: 4000,
+    timer: 3800,
     timerProgressBar: true,
+    customClass: {
+        popup: 'clinical-swal-popup',
+    },
 });

@@ -91,9 +91,14 @@ const pageFrom = (url) => {
                 <h1 class="clinical-page-title">Patients</h1>
                 <p class="clinical-page-subtitle">{{ patients.total }} registered patient<span v-if="patients.total !== 1">s</span></p>
             </div>
-            <Link v-if="can.create" :href="route('patients.create')" class="btn btn-primary px-3 py-2">
-                <i class="bi bi-person-plus me-1"></i> Register Patient
-            </Link>
+            <div class="d-flex flex-wrap gap-2">
+                <a :href="route('patients.export', { search: filters.search || undefined, gender: filters.gender || undefined })" class="btn btn-outline-secondary px-3 py-2">
+                    <i class="bi bi-download me-1"></i> Export CSV
+                </a>
+                <Link v-if="can.create" :href="route('patients.create')" class="btn btn-primary px-3 py-2">
+                    <i class="bi bi-person-plus me-1"></i> Register Patient
+                </Link>
+            </div>
         </div>
 
         <div class="card clinical-panel mb-4">

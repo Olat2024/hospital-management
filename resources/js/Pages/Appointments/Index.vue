@@ -4,6 +4,7 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import Pagination from '@/Components/Pagination.vue';
+import ClinicalModal from '@/Components/ClinicalModal.vue';
 import { confirmAction } from '@/Composables/useSweetAlert';
 
 const props = defineProps({
@@ -77,6 +78,12 @@ const openReschedule = (appointment) => {
     rescheduleForm.scheduled_time = appointment.scheduled_time
         ? to24h(appointment.scheduled_time)
         : '09:00';
+};
+
+const setPresetDate = (daysAhead) => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + daysAhead);
+    rescheduleForm.scheduled_date = dt.toISOString().slice(0, 10);
 };
 
 const submitReschedule = () => {
@@ -220,6 +227,9 @@ const summaryCards = computed(() => [
                                 <span v-else class="text-muted">Unknown</span>
                                 <div class="small text-muted" v-if="appointment.patient">
                                     <code>{{ appointment.patient.mrn }}</code>
+                                    <span v-if="appointment.patient.latest_vital_sign" class="badge bg-success-subtle text-success ms-1">
+                                        Vitals logged
+                                    </span>
                                 </div>
                             </td>
                             <td>
@@ -308,61 +318,59 @@ const summaryCards = computed(() => [
             </div>
         </div>
 
-        <!-- Reschedule modal -->
-        <div class="modal fade" :class="{ show: !!rescheduling }" tabindex="-1" :style="rescheduling ? 'display: block' : ''">
-            <div class="modal-dialog">
-                <div class="modal-content">
-                    <form @submit.prevent="submitReschedule">
-                        <div class="modal-header">
-                            <h5 class="modal-title">Reschedule Appointment</h5>
-                            <button type="button" class="btn-close" @click="rescheduling = null"></button>
-                        </div>
-                        <div class="modal-body">
-                            <p class="text-muted" v-if="rescheduling">
-                                {{ rescheduling.patient?.first_name }} {{ rescheduling.patient?.last_name }}
-                                &middot; currently {{ rescheduling.scheduled_date }} at {{ rescheduling.scheduled_time }}
-                            </p>
-                            <div class="mb-3">
-                                <label for="reschedule_date" class="form-label">New date</label>
-                                <input
-                                    id="reschedule_date"
-                                    type="date"
-                                    class="form-control"
-                                    :class="{ 'is-invalid': rescheduleForm.errors.scheduled_date }"
-                                    v-model="rescheduleForm.scheduled_date"
-                                    required
-                                >
-                                <div class="invalid-feedback" v-if="rescheduleForm.errors.scheduled_date">
-                                    {{ rescheduleForm.errors.scheduled_date }}
-                                </div>
-                            </div>
-                            <div class="mb-0">
-                                <label for="reschedule_time" class="form-label">New time</label>
-                                <input
-                                    id="reschedule_time"
-                                    type="time"
-                                    class="form-control"
-                                    :class="{ 'is-invalid': rescheduleForm.errors.scheduled_time }"
-                                    v-model="rescheduleForm.scheduled_time"
-                                    required
-                                >
-                                <div class="invalid-feedback" v-if="rescheduleForm.errors.scheduled_time">
-                                    {{ rescheduleForm.errors.scheduled_time }}
-                                </div>
-                            </div>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" @click="rescheduling = null">Cancel</button>
-                            <button type="submit" class="btn btn-primary" :disabled="rescheduleForm.processing">
-                                <span v-if="rescheduleForm.processing" class="spinner-border spinner-border-sm me-1" role="status"></span>
-                                Save new time
-                            </button>
-                        </div>
-                    </form>
+        <ClinicalModal
+            :show="!!rescheduling"
+            title="Reschedule Appointment"
+            :subtitle="rescheduling ? `${rescheduling.patient?.first_name} ${rescheduling.patient?.last_name} · Currently ${rescheduling.scheduled_date} at ${rescheduling.scheduled_time}` : ''"
+            eyebrow="Schedule management"
+            icon="bi-calendar2-week"
+            size="md"
+            @close="rescheduling = null"
+        >
+            <form id="reschedule-appointment-form" @submit.prevent="submitReschedule">
+                <div class="mb-3">
+                    <div class="d-flex flex-wrap gap-2 mb-2">
+                        <span class="small text-muted align-self-center">Quick shift:</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="setPresetDate(1)">Tomorrow</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="setPresetDate(3)">+3 days</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="setPresetDate(7)">+1 week</button>
+                    </div>
+                    <label for="reschedule_date" class="form-label">New date</label>
+                    <input
+                        id="reschedule_date"
+                        type="date"
+                        class="form-control"
+                        :class="{ 'is-invalid': rescheduleForm.errors.scheduled_date }"
+                        v-model="rescheduleForm.scheduled_date"
+                        required
+                    >
+                    <div class="invalid-feedback" v-if="rescheduleForm.errors.scheduled_date">
+                        {{ rescheduleForm.errors.scheduled_date }}
+                    </div>
                 </div>
-            </div>
-            <div class="modal-backdrop fade" :class="{ show: !!rescheduling }" v-if="rescheduling"></div>
-        </div>
+                <div class="mb-0">
+                    <label for="reschedule_time" class="form-label">New time</label>
+                    <input
+                        id="reschedule_time"
+                        type="time"
+                        class="form-control"
+                        :class="{ 'is-invalid': rescheduleForm.errors.scheduled_time }"
+                        v-model="rescheduleForm.scheduled_time"
+                        required
+                    >
+                    <div class="invalid-feedback" v-if="rescheduleForm.errors.scheduled_time">
+                        {{ rescheduleForm.errors.scheduled_time }}
+                    </div>
+                </div>
+            </form>
+            <template #footer>
+                <button type="button" class="btn btn-outline-secondary" @click="rescheduling = null">Cancel</button>
+                <button type="submit" form="reschedule-appointment-form" class="btn btn-primary" :disabled="rescheduleForm.processing">
+                    <span v-if="rescheduleForm.processing" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                    Save new time
+                </button>
+            </template>
+        </ClinicalModal>
         </div>
     </AppLayout>
 </template>

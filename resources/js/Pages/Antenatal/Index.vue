@@ -1,11 +1,18 @@
 <script setup>
-import { Link } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
+import { ref } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import Pagination from '@/Components/Pagination.vue';
 
-defineProps({
+const props = defineProps({
     cards: Object,
+    filters: { type: Object, default: () => ({ search: '' }) },
 });
+
+const search = ref(props.filters.search || '');
+const applySearch = () => router.get(route('antenatal.index'), {
+    search: search.value || undefined,
+}, { preserveState: true, replace: true });
 </script>
 
 <template>
@@ -18,6 +25,10 @@ defineProps({
                     <p class="app-page-description">{{ cards.total }} ante-natal card<span v-if="cards.total !== 1">s</span></p>
                 </div>
                 <div class="app-page-header-actions">
+                    <form class="d-flex gap-1" @submit.prevent="applySearch">
+                        <input v-model="search" class="form-control" placeholder="Search patient, MRN, phone">
+                        <button type="submit" class="btn btn-outline-primary" aria-label="Search"><i class="bi bi-search" /></button>
+                    </form>
                     <Link :href="route('antenatal.create')" class="btn btn-primary">
                         <i class="bi bi-plus-lg me-1"></i> Register ANC card
                     </Link>

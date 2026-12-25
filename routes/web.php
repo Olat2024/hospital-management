@@ -15,6 +15,7 @@ use App\Http\Controllers\PatientController;
 use App\Http\Controllers\PharmacyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReferralController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\StaffController;
 use App\Models\Hospital;
@@ -50,6 +51,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Dashboard (every signed-in staff member)
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    // Reports & CSV Exports
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/payments/export', [ReportController::class, 'exportPayments'])->name('reports.payments.export');
 
     // ACL: patient registration (Receptionist / Admin)
     Route::middleware(['permission:patients.create'])->group(function () {
@@ -100,6 +105,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Explicit URIs registered before {patient} so they never bind.
         Route::get('/patients', [PatientController::class, 'index'])->name('patients.index');
         Route::get('/patients/search', [PatientController::class, 'search'])->name('patients.search');
+        Route::get('/patients/export', [PatientController::class, 'export'])->name('patients.export');
         Route::get('/patients/{patient}', [PatientController::class, 'show'])->name('patients.show');
     });
 
@@ -157,6 +163,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('permission:pharmacy.view')
         ->name('pharmacy.index');
 
+    Route::get('/pharmacy/export', [PharmacyController::class, 'exportInventory'])
+        ->middleware('permission:pharmacy.view')
+        ->name('pharmacy.export');
+
     Route::middleware('permission:pharmacy.manage')->prefix('pharmacy')->name('pharmacy.')->group(function () {
         Route::post('/medicines', [PharmacyController::class, 'storeMedicine'])->name('medicines.store');
         Route::patch('/medicines/{medicine}', [PharmacyController::class, 'updateMedicine'])->name('medicines.update');
@@ -170,6 +180,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing', [InvoiceController::class, 'index'])
         ->middleware('permission:billing.view')
         ->name('billing.index');
+
+    Route::get('/billing/export', [InvoiceController::class, 'export'])
+        ->middleware('permission:billing.view')
+        ->name('billing.export');
 
     Route::get('/billing/analytics', [InvoiceController::class, 'analytics'])
         ->middleware('permission:billing.view')

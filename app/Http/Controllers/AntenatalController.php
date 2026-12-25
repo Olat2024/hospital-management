@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AntenatalCard;
 use App\Models\Hospital;
 use App\Models\Patient;
+use App\Support\QuerySearch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,18 +15,21 @@ use Inertia\Response;
 
 class AntenatalController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
         $hospital = Hospital::default();
+        $search = trim((string) $request->query('search', ''));
 
         return Inertia::render('Antenatal/Index', [
             'cards' => AntenatalCard::query()
                 ->where('hospital_id', $hospital->id)
+                ->when($search !== '', fn ($query) => $query->whereHas('patient', fn ($patient) => QuerySearch::whereLike($patient, ['first_name', 'last_name', 'mrn', 'phone'], $search)))
                 ->with('patient:id,mrn,first_name,last_name,phone')
                 ->withCount('visits')
                 ->latest('booking_date')
                 ->paginate(12)
                 ->withQueryString(),
+            'filters' => ['search' => $search],
         ]);
     }
 

@@ -33,6 +33,14 @@ const statusClass = {
 };
 
 const printInvoice = () => window.print();
+const paidPercent = computed(() => {
+    const total = Number(props.invoice.total || 0);
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round((Number(props.invoice.amount_paid || 0) / total) * 100));
+});
+const setQuickAmount = (fraction) => {
+    paymentForm.amount = (Number(props.invoice.balance || 0) * fraction).toFixed(2);
+};
 
 const recordPayment = () => paymentForm.post(route('billing.payments.store', props.invoice.id), {
     preserveScroll: true,
@@ -171,7 +179,22 @@ const voidInvoice = async () => {
                     <div class="card-body">
                         <form @submit.prevent="recordPayment">
                             <div class="mb-3">
-                                <label for="payment-amount" class="form-label">Amount ({{ currency }})</label>
+                                <div class="d-flex justify-content-between small text-muted mb-1">
+                                    <span>Payment progress</span>
+                                    <span>{{ paidPercent }}% paid</span>
+                                </div>
+                                <div class="progress" style="height: 8px;">
+                                    <div class="progress-bar bg-success" role="progressbar" :style="{ width: `${paidPercent}%` }" :aria-valuenow="paidPercent" aria-valuemin="0" aria-valuemax="100" />
+                                </div>
+                            </div>
+                            <div class="mb-3">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label for="payment-amount" class="form-label mb-0">Amount ({{ currency }})</label>
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary py-0 px-2" @click="setQuickAmount(0.5)">50%</button>
+                                        <button type="button" class="btn btn-outline-primary py-0 px-2" @click="setQuickAmount(1)">Full</button>
+                                    </div>
+                                </div>
                                 <input id="payment-amount" v-model="paymentForm.amount" type="number" min="0.01" :max="invoice.balance" step="0.01" class="form-control" :class="{ 'is-invalid': paymentForm.errors.amount }">
                                 <div class="invalid-feedback">{{ paymentForm.errors.amount }}</div>
                                 <div class="form-text">Outstanding balance: {{ money(invoice.balance) }}</div>

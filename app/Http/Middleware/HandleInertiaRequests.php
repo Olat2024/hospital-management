@@ -66,6 +66,13 @@ class HandleInertiaRequests extends Middleware
             'hospital' => $hospital ? [
                 'id' => $hospital->id,
                 'name' => $setup?->name ?: $hospital->name,
+                'tagline' => $setup?->tagline ?: $hospital->tagline,
+                'primary_color' => $setup?->primary_color ?: ($hospital->primary_color ?: '#176b87'),
+                'secondary_color' => $setup?->secondary_color ?: ($hospital->secondary_color ?: '#159a83'),
+                'phone' => $setup?->phone ?: $hospital->phone,
+                'email' => $setup?->email ?: $hospital->email,
+                'address' => $setup?->address ?: $hospital->address,
+                'currency' => $setup?->currency ?: ($hospital->currency ?: 'USD'),
             ] : null,
             // Logo from HospitalSetup (new rich setup) or fallback to Hospital (legacy)
             'hospital_logo_url' => $setup?->logo_url ?? $hospital?->logo_url,

@@ -5,6 +5,7 @@ use App\Models\Appointment;
 use App\Models\Doctor;
 use App\Models\Hospital;
 use App\Models\Patient;
+use App\Support\QuerySearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
@@ -38,13 +39,7 @@ class AppointmentController extends Controller {
             ->when($filters['doctor_id'] > 0, fn ($q) => $q->where('doctor_id', $filters['doctor_id']))
             ->when($filters['status'] !== '', fn ($q) => $q->where('status', $filters['status']))
             ->when($filters['search'] !== '', function ($q) use ($filters) {
-                $like = "%{$filters['search']}%";
-                $q->where(function ($q) use ($like) {
-                    $q->whereHas('patient', fn ($p) => $p
-                        ->where('first_name', 'like', $like)
-                        ->orWhere('last_name', 'like', $like)
-                        ->orWhere('mrn', 'like', $like));
-                });
+                $q->whereHas('patient', fn ($p) => QuerySearch::whereLike($p, ['first_name', 'last_name', 'mrn'], $filters['search']));
             });
 
         // Per-status totals for the active filter (ignoring the status filter itself).
@@ -55,7 +50,7 @@ class AppointmentController extends Controller {
 
         return Inertia::render('Appointments/Index', [
             'appointments' => (clone $base)
-                ->with(['patient', 'doctor'])
+                ->with(['patient.latestVitalSign', 'doctor'])
                 ->orderBy('scheduled_at')
                 ->paginate(12)
                 ->withQueryString(),
@@ -78,17 +73,31 @@ class AppointmentController extends Controller {
         ]);
     }
 
-    public function create() {
+    public function create(Request $request) {
         $hospitalId = Hospital::default()->id;
+        $preselectedId = $request->integer('patient_id') ?: null;
+        $patients = Patient::query()
+            ->where('hospital_id', $hospitalId)
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->limit(100)
+            ->get(['id', 'mrn', 'first_name', 'last_name']);
+
+        if ($preselectedId && ! $patients->contains('id', $preselectedId)) {
+            $preselected = Patient::query()
+                ->where('hospital_id', $hospitalId)
+                ->find($preselectedId, ['id', 'mrn', 'first_name', 'last_name']);
+            if ($preselected) {
+                $patients->prepend($preselected);
+            } else {
+                $preselectedId = null;
+            }
+        }
 
         return Inertia::render('Appointments/Create', [
             // Pass minimal data to the frontend for the dropdowns
-            'patients' => Patient::query()
-                ->where('hospital_id', $hospitalId)
-                ->orderBy('last_name')
-                ->orderBy('first_name')
-                ->limit(100)
-                ->get(['id', 'mrn', 'first_name', 'last_name']),
+            'patients' => $patients,
+            'selectedPatientId' => $preselectedId,
             'doctors' => Doctor::active()->orderBy('last_name')
                 ->get(['id', 'first_name', 'last_name', 'specialization']),
         ]);
