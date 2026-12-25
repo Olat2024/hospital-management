@@ -361,7 +361,7 @@ const printPage = () => window.print();
                         </h2>
                         <Link
                             v-if="can.manageVitals"
-                            :href="route('nursing.index', { patient_id: patient.id })"
+                            :href="can.nursingStation ? route('nursing.index', { patient_id: patient.id }) : route('nursing.vitals.index', { patient_id: patient.id })"
                             class="btn btn-sm btn-primary"
                         >
                             <i class="bi bi-heart-pulse me-1"></i> Record vitals

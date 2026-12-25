@@ -297,7 +297,7 @@ class PatientController extends Controller
 
         $canViewAppointments = $request->user()->can('appointments.view');
         $canViewMedicalRecords = $request->user()->can('medical-records.view');
-        $canViewVitals = $request->user()->can('nursing.view');
+        $canViewVitals = $request->user()->can('nursing.view') || $request->user()->can('nursing.vitals.view');
         $canViewAnc = $request->user()->can('antenatal.view');
         $relations = [];
 
@@ -339,10 +339,11 @@ class PatientController extends Controller
                 'viewAppointments' => $canViewAppointments,
                 'viewMedicalRecords' => $canViewMedicalRecords,
                 'viewVitals' => $canViewVitals,
+                'nursingStation' => $request->user()->can('nursing.view'),
                 'viewAnc' => $canViewAnc,
                 'manageAnc' => $request->user()->can('antenatal.manage'),
                 'managePatient' => $request->user()->can('patients.manage'),
-                'manageVitals' => $request->user()->can('nursing.manage'),
+                'manageVitals' => $request->user()->can('nursing.manage') || $request->user()->can('nursing.vitals.manage'),
                 'addNote' => $request->user()->can('medical-records.create'),
                 'addReferral' => $request->user()->can('referrals.create'),
                 'manageFamilyCard' => $request->user()->can('family-cards.manage'),

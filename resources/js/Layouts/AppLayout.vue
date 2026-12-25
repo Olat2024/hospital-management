@@ -107,6 +107,11 @@ const initials = computed(() => {
                         <i class="bi bi-heart-pulse me-2"></i><span class="sidebar-label">Nursing</span>
                     </Link>
                 </li>
+                <li class="nav-item" v-else-if="hasPermission('nursing.vitals.view')">
+                    <Link :href="route('nursing.vitals.index')" class="nav-link text-white p-2" :title="isSidebarCollapsed ? 'Patient vitals' : undefined" :class="{ 'bg-primary rounded': $page.url.startsWith('/vitals') }">
+                        <i class="bi bi-heart-pulse me-2"></i><span class="sidebar-label">Patient vitals</span>
+                    </Link>
+                </li>
 
                 <li class="nav-item" v-if="hasPermission('antenatal.view')">
                     <Link :href="route('antenatal.index')" class="nav-link text-white p-2" :title="isSidebarCollapsed ? 'ANC Cards' : undefined" :class="{ 'bg-primary rounded': $page.url.startsWith('/anc') }">

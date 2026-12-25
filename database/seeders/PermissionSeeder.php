@@ -25,7 +25,7 @@ class PermissionSeeder extends Seeder
         'medical-records' => ['view', 'create'],
         'referrals' => ['create'],
         'admissions' => ['view', 'manage'],
-        'nursing' => ['view', 'manage'],
+        'nursing' => ['view', 'manage', 'vitals.view', 'vitals.manage'],
         'doctors' => ['manage'],
         'billing' => ['view', 'create', 'manage'],
         'pharmacy' => ['view', 'manage'],
@@ -48,6 +48,7 @@ class PermissionSeeder extends Seeder
             'admissions.view', 'admissions.manage',
             'billing.view', 'billing.create', 'billing.manage',
             'hospital.view',
+            'nursing.vitals.view', 'nursing.vitals.manage',
         ],
         'Doctor' => [
             'patients.view',

@@ -14,7 +14,12 @@ use Inertia\Response;
 
 class NursingController extends Controller
 {
-    public function index(Request $request): Response
+    public function vitals(Request $request): Response
+    {
+        return $this->index($request, true);
+    }
+
+    public function index(Request $request, bool $vitalsOnly = false): Response
     {
         $hospital = Hospital::default();
         $search = trim((string) $request->query('search', ''));
@@ -65,7 +70,9 @@ class NursingController extends Controller
                 'pregnantPatients' => (clone $hospitalPatients)->whereIn('pregnancy_status', ['Pregnant', 'High Risk Pregnancy', 'Postpartum'])->count(),
                 'emsPatients' => (clone $hospitalPatients)->where('is_ems_patient', true)->count(),
             ],
-            'canManage' => $request->user()->can('nursing.manage'),
+            'vitalsOnly' => $vitalsOnly,
+            'canViewNursing' => $request->user()->can('nursing.view'),
+            'canManageVitals' => $request->user()->can('nursing.manage') || $request->user()->can('nursing.vitals.manage'),
         ]);
     }
 

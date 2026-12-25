@@ -8,7 +8,9 @@ const props = defineProps({
     filters: Object,
     summary: Object,
     selectedPatient: Object,
-    canManage: Boolean,
+    canManageVitals: Boolean,
+    canViewNursing: Boolean,
+    vitalsOnly: Boolean,
 });
 
 const search = ref(props.filters.search || '');
@@ -83,7 +85,7 @@ const bloodPressure = (vital) => {
     return `${vital.systolic_blood_pressure || '—'}/${vital.diastolic_blood_pressure || '—'} mmHg`;
 };
 
-const applySearch = () => router.get(route('nursing.index'), {
+const applySearch = () => router.get(route(props.vitalsOnly ? 'nursing.vitals.index' : 'nursing.index'), {
     search: search.value || undefined,
     status: statusFilter.value === 'all' ? undefined : statusFilter.value,
 }, { preserveState: true, preserveScroll: true, replace: true });
@@ -132,13 +134,13 @@ watch(
             <header class="app-page-header">
                 <div class="app-page-header-content">
                     <div class="app-page-eyebrow">Patient care</div>
-                    <h1 class="app-page-title">Nursing station</h1>
+                    <h1 class="app-page-title">{{ vitalsOnly ? 'Patient vitals' : 'Nursing station' }}</h1>
                     <p class="app-page-description">Record and review patient vital signs in one place.</p>
                 </div>
             </header>
 
-            <section class="row g-3 mb-4" aria-label="Nursing summary">
-                <div v-for="card in summaryCards" :key="card.label" class="col-sm-6 col-xl-4">
+            <section class="row g-3 mb-4" :aria-label="vitalsOnly ? 'Vitals summary' : 'Nursing summary'">
+                <div v-for="card in summaryCards.filter((item) => !vitalsOnly || !['Pregnant women', 'EMS flagged'].includes(item.label))" :key="card.label" class="col-sm-6 col-xl-4">
                     <article class="nursing-stat-card h-100" :class="card.tone">
                         <div class="nursing-stat-top">
                             <span class="nursing-stat-icon"><i class="bi" :class="card.icon"></i></span>
@@ -157,7 +159,7 @@ watch(
                         <p class="small text-muted mb-0">Search patients and review their latest recorded readings.</p>
                     </div>
                     <div class="d-flex gap-2 align-items-center">
-                        <Link :href="route('nursing.ems')" class="btn btn-outline-warning btn-sm">
+                        <Link v-if="canViewNursing" :href="route('nursing.ems')" class="btn btn-outline-warning btn-sm">
                             <i class="bi bi-ambulance me-1"></i>
                             EMS cases
                         </Link>
@@ -178,8 +180,10 @@ watch(
 
                 <div class="d-flex flex-wrap gap-2 px-3 pb-3">
                     <button type="button" class="btn btn-sm" :class="statusFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStatusFilter('all')">All</button>
-                    <button type="button" class="btn btn-sm" :class="statusFilter === 'pregnant' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStatusFilter('pregnant')">Pregnant / Maternal</button>
-                    <button type="button" class="btn btn-sm" :class="statusFilter === 'ems' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStatusFilter('ems')">EMS flagged</button>
+                    <template v-if="canViewNursing">
+                        <button type="button" class="btn btn-sm" :class="statusFilter === 'pregnant' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStatusFilter('pregnant')">Pregnant / Maternal</button>
+                        <button type="button" class="btn btn-sm" :class="statusFilter === 'ems' ? 'btn-primary' : 'btn-outline-secondary'" @click="setStatusFilter('ems')">EMS flagged</button>
+                    </template>
                 </div>
 
                 <div class="table-responsive">
@@ -203,8 +207,8 @@ watch(
                                     </Link>
                                     <div class="small text-muted">{{ patient.mrn }}</div>
                                     <div class="mt-1 d-flex flex-wrap gap-1">
-                                        <span v-if="patient.pregnancy_status" class="badge bg-pink-subtle text-danger">{{ patient.pregnancy_status }}</span>
-                                        <span v-if="patient.is_ems_patient" class="badge bg-warning text-dark">EMS</span>
+                                        <span v-if="canViewNursing && patient.pregnancy_status" class="badge bg-pink-subtle text-danger">{{ patient.pregnancy_status }}</span>
+                                        <span v-if="canViewNursing && patient.is_ems_patient" class="badge bg-warning text-dark">EMS</span>
                                     </div>
                                 </td>
                                 <td>{{ bloodPressure(patient.latest_vital_sign) }}</td>
@@ -219,7 +223,7 @@ watch(
                                 </td>
                                 <td class="text-end">
                                     <button
-                                        v-if="canManage"
+                                        v-if="canManageVitals"
                                         type="button"
                                         class="btn btn-sm btn-outline-primary"
                                         @click="openVitalsForm(patient)"

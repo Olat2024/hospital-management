@@ -141,12 +141,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('permission:nursing.view')
         ->name('nursing.index');
 
+    Route::get('/vitals', [NursingController::class, 'vitals'])
+        ->middleware('permission:nursing.vitals.view')
+        ->name('nursing.vitals.index');
+
     Route::get('/nursing/ems', [NursingController::class, 'ems'])
         ->middleware('permission:nursing.view')
         ->name('nursing.ems');
 
     Route::post('/nursing/vitals', [NursingController::class, 'store'])
-        ->middleware('permission:nursing.manage')
+        ->middleware('permission:nursing.manage|nursing.vitals.manage')
         ->name('nursing.vitals.store');
 
     Route::get('/pharmacy', [PharmacyController::class, 'index'])
